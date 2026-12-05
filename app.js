@@ -304,7 +304,8 @@ function openSettings() {
     <div class="f"><label>اسم المستخدم اللي هيدخل بيه الحساب ده (اختياري)</label><input data-set="${esc(id)}|email" dir="ltr" autocapitalize="none" value="${esc(uname(a.email))}" placeholder="jumana"></div>
     <div class="f"><label>تابع لـ</label><select data-set="${esc(id)}|parent"><option value="">مستقل</option>${accList().filter(([x]) => x !== id).map(([x, b]) => `<option value="${esc(x)}" ${a.parent === x ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>` : `<b>${esc(a.name)}</b>`}
     <div class="f"><span>بنود الصرف</span><div class="chips">${chipsOf(id, 'cats')}</div></div>
-    <div class="f" style="margin:0"><span>مصادر الدخل</span><div class="chips">${chipsOf(id, 'srcs')}</div></div></div>`).join('')}
+    <div class="f" style="margin:0"><span>مصادر الدخل</span><div class="chips">${chipsOf(id, 'srcs')}</div></div>
+    ${S.admin ? `<button class="btn red" style="width:100%;margin-top:12px;height:44px" data-delacc="${esc(id)}">مسح حساب ${esc(a.name)}</button>` : ''}</div>`).join('')}
   ${S.admin ? `<form id="af" class="acard"><div class="f"><label for="an">حساب جديد</label><input id="an" name="n" placeholder="الاسم"></div><button class="btn ghost" style="width:100%">إضافة حساب</button></form>` : ''}`);
   sh.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
     const [id, key, i] = b.dataset.rm.split('|'), a = S.accounts[id], l = [...(a[key] || [])];
@@ -317,6 +318,19 @@ function openSettings() {
     if (key === 'name' && !v) return;
     if (v) a[key] = v; else delete a[key];
     save(() => B.set('accounts/' + id, a), 'اتحفظ');
+  });
+  sh.querySelectorAll('[data-delacc]').forEach(b => b.onclick = () => {
+    const id = b.dataset.delacc, a = S.accounts[id], n = Object.keys(S.tx[id] || {}).length, kids = accList().filter(([, x]) => x.parent === id);
+    if (b.dataset.sure !== '1') {
+      b.dataset.sure = '1';
+      b.textContent = 'متأكد؟ دوس تاني للمسح' + (n ? ` (هيتمسح معاه ${n} حركة)` : '');
+      return;
+    }
+    const ops = [{ op: 'del', path: 'accounts/' + id }];
+    for (const t of Object.keys(S.tx[id] || {})) ops.push({ op: 'del', path: P(id, 'tx', t) });
+    for (const r of Object.keys(S.rules[id] || {})) ops.push({ op: 'del', path: P(id, 'rules', r) });
+    for (const [k, x] of kids) { const c = { ...x }; delete c.parent; ops.push({ op: 'set', path: 'accounts/' + k, data: c }); }
+    save(() => B.batch(ops.slice(0, 450)), 'اتمسح حساب ' + a.name).then(openSettings);
   });
   const af = $('#af');
   if (af) af.onsubmit = e => { e.preventDefault(); const n = af.n.value.trim(); if (!n) return; save(() => B.set('accounts/' + B.newId(), { name: n, order: accList().length })).then(openSettings); };
