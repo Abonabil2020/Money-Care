@@ -299,6 +299,7 @@ function openSettings() {
   const chipsOf = (id, key) => (S.accounts[id][key] || []).map((c, i) => `<span class="chip"><span>${esc(c)}<button data-rm="${esc(id)}|${key}|${i}" aria-label="مسح">×</button></span></span>`).join('') || '<small style="color:var(--mut)">لسه مفيش</small>';
   const mine = S.admin ? accList() : accList().filter(([id]) => id === S.sel);
   open(`<h3>الإعدادات<button type="button" data-close aria-label="قفل">×</button></h3>
+  ${S.admin ? `<div class="acard" style="border-color:var(--pink)"><b>الحسابات متلخبطة؟</b><p class="hint" style="margin:4px 0 10px">الزرار ده بيمسح كل الحسابات وكل الحركات، ويعمل الخمسة من جديد مظبوطين: عبدالرحمن، والدتي، والدي، وتحت والدي جمانة (jumana) وسمية (sumaya).</p><button class="btn red" style="width:100%" id="rst">ابدأ من الأول بالخمس حسابات</button></div>` : ''}
   ${mine.map(([id, a]) => `<div class="acard">
     ${S.admin ? `<div class="f"><label>اسم الحساب</label><input data-set="${esc(id)}|name" value="${esc(a.name)}"></div>
     <div class="f"><label>اسم المستخدم اللي هيدخل بيه الحساب ده (اختياري)</label><input data-set="${esc(id)}|email" dir="ltr" autocapitalize="none" value="${esc(uname(a.email))}" placeholder="jumana"></div>
@@ -319,6 +320,8 @@ function openSettings() {
     if (v) a[key] = v; else delete a[key];
     save(() => B.set('accounts/' + id, a), 'اتحفظ');
   });
+  const rst = $('#rst');
+  if (rst) rst.onclick = () => { if (rst.dataset.sure !== '1') { rst.dataset.sure = '1'; rst.textContent = 'متأكد؟ كل الحركات هتتمسح. دوس تاني'; return; } resetAll(); };
   sh.querySelectorAll('[data-delacc]').forEach(b => b.onclick = () => {
     const id = b.dataset.delacc, a = S.accounts[id], n = Object.keys(S.tx[id] || {}).length, kids = accList().filter(([, x]) => x.parent === id);
     if (b.dataset.sure !== '1') {
@@ -411,13 +414,26 @@ $('#ar').onclick = () => openRule();
 $('#op').onclick = openSettings;
 $('#lf').onsubmit = e => { e.preventDefault(); const f = e.target; $('#lerr').textContent = ''; if (!f.u.value.trim() || !f.p.value) return; B.signIn(f.u.value, f.p.value).catch(showLoginError); };
 $('#so').onclick = $('#so2').onclick = () => B.signOut();
-$('#mk5').onclick = () => save(() => B.batch([
-  { op: 'set', path: 'accounts/me', data: { name: 'أنا', order: 0 } },
+const FIVE = () => [
+  { op: 'set', path: 'accounts/me', data: { name: 'عبدالرحمن', order: 0 } },
   { op: 'set', path: 'accounts/mom', data: { name: 'والدتي', order: 1 } },
   { op: 'set', path: 'accounts/dad', data: { name: 'والدي', order: 2 } },
-  { op: 'set', path: 'accounts/jumana', data: { name: 'جمانة', order: 3, parent: 'dad', ...(DEMO ? { email: 'jumana@demo' } : {}) } },
-  { op: 'set', path: 'accounts/sumaya', data: { name: 'سمية', order: 4, parent: 'dad', ...(DEMO ? { email: 'sumaya@demo' } : {}) } }
-]), 'اتعملت الحسابات');
+  { op: 'set', path: 'accounts/jumana', data: { name: 'جمانة', order: 3, parent: 'dad', email: DEMO ? 'jumana@demo' : toEmail('jumana') } },
+  { op: 'set', path: 'accounts/sumaya', data: { name: 'سمية', order: 4, parent: 'dad', email: DEMO ? 'sumaya@demo' : toEmail('sumaya') } }
+];
+$('#mk5').onclick = () => save(() => B.batch(FIVE()), 'اتعملت الحسابات');
+function resetAll() {
+  const ops = [];
+  for (const id in S.accounts) {
+    ops.push({ op: 'del', path: 'accounts/' + id });
+    for (const t of Object.keys(S.tx[id] || {})) ops.push({ op: 'del', path: P(id, 'tx', t) });
+    for (const r of Object.keys(S.rules[id] || {})) ops.push({ op: 'del', path: P(id, 'rules', r) });
+  }
+  const chunks = [];
+  for (let i = 0; i < ops.length; i += 400) chunks.push(ops.slice(i, i + 400));
+  close();
+  save(async () => { for (const c of chunks) await B.batch(c); await B.batch(FIVE()); }, 'اتظبطت الحسابات الخمسة');
+}
 const shift = k => { let [y, m] = S.month.split('-').map(Number); m += k; if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; } S.month = y + '-' + pad(m); render(); };
 $('#pm').onclick = () => shift(-1); $('#nm').onclick = () => shift(1);
 $('#ex').onclick = async () => {
