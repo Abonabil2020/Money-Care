@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a2540">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>حسابات البيت</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--sea:#0a2540;--sky:#8fd3ff;--pink:#ff5c8a;
+--bg:light-dark(#ffffff,#061829);--ink:light-dark(#0a2540,#e6f0fa);--mut:light-dark(#5b6b80,#93a6bd);
+--card:light-dark(#f3f7fb,#0c2238);--line:light-dark(#dfe7f0,#1b3654);--in:light-dark(#0b7cc4,#8fd3ff);--out:light-dark(#d6265a,#ff7aa0);
+--sel:light-dark(#0a2540,#8fd3ff);--selink:light-dark(#fff,#0a2540)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans Arabic",Tahoma,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+[hidden]{display:none!important}
+.wrap{max-width:980px;margin:0 auto;padding:0 max(4vw,16px)}
+.screen{min-height:100vh;display:grid;place-items:center;padding:24px 16px;background:var(--sea);color:#fff;text-align:center}
+.screen .box{max-width:420px}.screen h1{font-size:34px;margin:0 0 8px;font-weight:700}.screen p{color:#cfe6f7}
+.gbtn{min-height:54px;padding:0 24px;border-radius:14px;background:#fff;color:var(--sea);font-weight:700;font-size:17px;margin-top:12px}
+#v-app{padding-bottom:100px}
+.top{background:var(--sea);color:#fff;padding:14px 0 22px;padding-top:calc(14px + env(safe-area-inset-top))}
+.r0{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#b9d3ea;gap:8px}
+.r0 button{color:#b9d3ea;min-height:36px;text-decoration:underline}
+.badge{background:var(--pink);color:#fff;border-radius:99px;padding:1px 8px;margin-inline-start:6px}
+.r1{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px}
+h1{font-size:20px;margin:0;font-weight:700}
+.mon{display:flex;align-items:center;gap:2px;background:#ffffff14;border-radius:99px}
+.mon button{width:40px;height:40px;color:#fff;font-size:20px}.mon b{font-weight:600;white-space:nowrap;font-size:15px}
+.accs{display:flex;gap:8px;overflow-x:auto;margin:16px 0 4px;padding-bottom:4px;scrollbar-width:none}
+.accs button{flex:none;border-radius:14px;padding:8px 14px;background:#ffffff12;color:#cfe6f7;text-align:start;min-height:52px;border:1px solid #ffffff1f}
+.accs button small{display:block;font-size:13px;opacity:.8}
+.accs button.on{background:var(--sky);color:var(--sea);border-color:var(--sky)}
+.accs .sub::before{content:"↳ ";opacity:.6}
+.hero{margin-top:14px}.hero small{color:#b9d3ea;font-size:14px}
+.big{font-size:clamp(44px,13vw,76px);font-weight:300;line-height:1.05;letter-spacing:-1px;white-space:nowrap}
+.big span{font-size:.35em;font-weight:600;margin-inline-start:6px;color:var(--sky)}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:16px}
+.stats div{background:#ffffff10;border-radius:12px;padding:8px 10px}
+.stats small{display:block;font-size:13px;color:#b9d3ea}.stats b{font-size:17px;font-weight:600;white-space:nowrap}
+.stats .p b{color:var(--pink)}.stats .s b{color:var(--sky)}
+@media(max-width:600px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.note{background:#ffd6e0;color:#5a0b22;padding:10px 14px;border-radius:12px;font-size:14px;margin-top:14px}
+.band{padding:22px 0 6px}
+h2{font-size:18px;margin:0 0 12px;font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:8px}
+h2 button{font-size:14px;color:var(--in);font-weight:600;min-height:40px;padding:0 6px}
+.smart{display:flex;gap:8px}
+.smart input{flex:1;height:52px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);padding:0 14px;font-size:16px}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--in);outline-offset:1px}
+.btn{height:52px;padding:0 18px;border-radius:14px;background:var(--sel);color:var(--selink);font-weight:600;white-space:nowrap}
+.btn.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.btn.red{background:var(--pink);color:#fff}
+.hint{font-size:13px;color:var(--mut);margin:6px 2px 0}
+.acts{display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:8px;margin-top:12px}
+.acts button{min-height:56px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-weight:600;font-size:15px}
+.acts button i{display:block;font-style:normal;font-size:20px;line-height:1}
+.quick{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.qc{min-height:40px;padding:0 14px;border-radius:99px;border:1px solid var(--line);background:var(--bg);font-size:14px}
+.addc{display:flex;gap:6px;flex:1 1 220px}.addc input{flex:1;min-height:40px;border-radius:99px;border:1px dashed var(--line);background:var(--card);padding:0 14px;font-size:16px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:28px}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr);gap:4px}}
+.bar{margin-bottom:12px}.bar .l{display:flex;justify-content:space-between;font-size:15px}
+.bar .t{height:10px;border-radius:99px;background:var(--card);margin-top:4px;overflow:hidden}
+.bar .t i{display:block;height:100%;background:var(--pink);border-radius:99px}
+.empty{color:var(--mut);font-size:15px;padding:14px;border:1px dashed var(--line);border-radius:14px;text-align:center}
+.tx{list-style:none;margin:0;padding:0}
+.tx li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.tx .d{width:10px;height:10px;border-radius:50%;flex:none;background:var(--pink)}
+.tx .d.in{background:var(--in)}.tx .d.sv{background:#9aa7b6}
+.tx .m{flex:1}.tx .m b{font-weight:600;display:block}.tx .m small{color:var(--mut);font-size:13px}
+.tx .a{font-weight:600;white-space:nowrap;direction:ltr}.a.in{color:var(--in)}.a.out{color:var(--out)}
+.tx .x{width:40px;height:40px;color:var(--mut);font-size:18px;flex:none}
+.day{font-size:13px;color:var(--mut);margin:14px 0 0;font-weight:600}
+.rule{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--line);border-radius:14px;margin-bottom:8px}
+.rule .m{flex:1}.rule small{color:var(--mut);font-size:13px;display:block}
+.rule .k{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--card);margin-inline-start:6px}
+.rule button{min-height:40px;padding:0 10px;border-radius:10px;font-size:14px;font-weight:600;color:var(--in)}
+.rule.off{opacity:.55}
+.dock{position:fixed;inset:auto 0 0 0;background:var(--bg);border-top:1px solid var(--line);padding:10px max(4vw,16px) calc(10px + env(safe-area-inset-bottom));display:flex;gap:10px;justify-content:center;z-index:5}
+.dock .btn{flex:1;max-width:280px}
+.mic{width:64px;height:64px;border-radius:50%;background:var(--pink);color:#fff;margin-top:-26px;box-shadow:0 6px 18px #ff5c8a55;flex:none;display:grid;place-items:center}
+.mic svg{width:28px;height:28px}
+.mic.on{animation:pulse 1.2s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 14px #ff5c8a22}}
+@media(prefers-reduced-motion:reduce){.mic.on{animation:none;outline:4px solid var(--pink)}}
+.ov{position:fixed;inset:0;background:#02101e99;z-index:10;display:none;align-items:flex-end;justify-content:center}
+.ov.open{display:flex}
+.sh{background:var(--bg);width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:22px 22px 0 0;padding:18px max(4vw,16px) calc(18px + env(safe-area-inset-bottom))}
+@media(min-width:700px){.ov{align-items:center}.sh{border-radius:22px}}
+.sh h3{margin:0 0 12px;font-size:19px;display:flex;justify-content:space-between;align-items:center}
+.sh h3 button{width:40px;height:40px;font-size:22px}
+.f{margin-bottom:14px}.f>label,.f>span{display:block;font-size:14px;font-weight:600;margin-bottom:6px}
+.f input,.f select{width:100%;height:50px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);padding:0 12px;font-size:16px}
+.f input.amt{font-size:28px;height:62px;font-weight:600;text-align:center}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{position:relative}.chip input{position:absolute;opacity:0;pointer-events:none}
+.chip>span{display:inline-flex;align-items:center;gap:4px;min-height:42px;padding:0 14px;border-radius:99px;border:1.5px solid var(--line);font-size:15px;cursor:pointer}
+.chip input:checked+span{background:var(--sel);color:var(--selink);border-color:var(--sel)}
+.chip input:focus-visible+span{outline:2px solid var(--in)}
+.chip button{width:28px;height:28px;color:var(--mut)}
+form[data-t=income] .g-cat,form[data-t=transfer] .g-cat,form[data-t=saving] .g-cat,form[data-t=withdraw] .g-cat,
+form:not([data-t=income]) .g-src,form:not([data-t=transfer]) .g-from{display:none}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.sv{display:flex;gap:10px;margin-top:6px}.sv .btn{flex:1}
+.toast{position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--sea);color:#fff;padding:10px 16px;border-radius:12px;z-index:20;display:none;gap:12px;align-items:center;max-width:92vw;font-size:15px}
+.toast.show{display:flex}.toast button{color:var(--sky);font-weight:700;min-height:36px}
+.acard{border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+</style>
+</head>
+<body>
+<div id="v-wait" class="screen"><div class="box"><h1>حسابات البيت</h1><p id="waitmsg">جاري التحميل…</p></div></div>
+
+<div id="v-login" class="screen" hidden><div class="box">
+  <h1>حسابات البيت</h1>
+  <p>ادخل بحساب جوجل بتاعك. كل واحد هيشوف الحساب اللي يخصه بس.</p>
+  <button class="gbtn" id="gin">الدخول بحساب جوجل</button>
+  <p id="lerr"></p>
+</div></div>
+
+<div id="v-nolink" class="screen" hidden><div class="box">
+  <h1>مستني الربط</h1>
+  <p>الإيميل ده لسه مش مربوط بأي حساب:</p>
+  <p><b id="nle" dir="ltr"></b></p>
+  <p>ابعت الإيميل ده لعبدالرحمن عشان يربطه بحسابك من الإعدادات، وبعدها افتح الصفحة تاني.</p>
+  <button class="gbtn" id="so2">خروج</button>
+</div></div>
+
+<div id="v-app" hidden>
+<header class="top"><div class="wrap">
+  <div class="r0"><span><span id="who" dir="ltr"></span><span class="badge" id="adm" hidden>مدير</span></span><button id="so">خروج</button></div>
+  <div class="r1"><h1>حسابات البيت</h1>
+    <div class="mon"><button id="pm" aria-label="الشهر اللي فات">›</button><b id="ml"></b><button id="nm" aria-label="الشهر الجاي">‹</button></div></div>
+  <nav class="accs" id="accs"></nav>
+  <div class="hero"><small id="hl">الصافي المتاح</small>
+    <div class="big" id="hb">0<span>ج.م</span></div>
+    <div class="stats" id="st"></div></div>
+  <div class="note" id="nt" hidden></div>
+</div></header>
+
+<main class="wrap">
+  <section class="band" id="setup" hidden>
+    <h2>ابدأ</h2>
+    <p>لسه مفيش حسابات. تقدر تعمل الخمس حسابات بتوعكم مرة واحدة، أو تضيف حساب حساب من الإعدادات.</p>
+    <button class="btn" id="mk5">اعمل: أنا، والدتي، والدي، جمانة، سمية</button>
+  </section>
+
+  <div id="body">
+  <section class="band">
+    <form class="smart" id="sf"><input id="si" autocomplete="off" placeholder="اكتب أو اتكلم: 150 أكل" aria-label="تسجيل سريع"><button class="btn">سجّل</button></form>
+    <p class="hint">اكتب المبلغ والبند (واسم الحساب لو عاوز) في جملة واحدة، أو دوس على المايك. هيظهرلك قبل ما يتسجل عشان تتأكد.</p>
+    <div class="acts" id="acts"></div>
+    <div class="quick" id="qk"></div>
+  </section>
+
+  <section class="band cols">
+    <div><h2>الصرف حسب البند</h2><div id="bc"></div></div>
+    <div><h2>حركات الشهر <button id="ex">نسخ كشف</button></h2><div id="tl"></div></div>
+  </section>
+
+  <section class="band">
+    <h2>الثابت والتحويش <button id="ar">+ بند ثابت</button></h2>
+    <p class="hint" style="margin:-6px 2px 12px">كل حاجة هنا اختيارية. البند الشغال بيتخصم لوحده في ميعاده، و"يدوي" مش بيتخصم غير لما تدوس "اخصم دلوقتي".</p>
+    <div id="rl"></div>
+  </section>
+  </div>
+
+  <section class="band">
+    <h2>الإعدادات <button id="op">فتح</button></h2>
+    <p class="hint" style="margin-top:-6px" id="ophint"></p>
+  </section>
+</main>
+
+<div class="dock">
+  <button class="btn ghost" data-t="income">+ دخل</button>
+  <button class="mic" id="mic" aria-label="تسجيل بالصوت"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+  <button class="btn" data-t="expense">− مصروف</button>
+</div>
+</div>
+
+<div class="ov" id="ovl"><div class="sh" id="sh" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast"><span id="tt"></span><button id="tu" hidden>تراجع</button></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

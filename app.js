@@ -1,0 +1,436 @@
+import { firebaseConfig, ADMIN_EMAIL } from './firebase-config.js';
+
+const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fm = n => (Math.round((+n || 0) * 100) / 100).toLocaleString('en-US');
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => ymd(new Date());
+const MON = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const DAYS = ['السبت', 'الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة'];
+const TL = { expense: 'مصروف', income: 'دخل', saving: 'تحويش', withdraw: 'سحب من التحويش', transfer: 'تحويل' };
+
+const qs = new URLSearchParams(location.search);
+const DEMO = qs.has('demo') || !firebaseConfig.apiKey;
+const ADMIN = (DEMO ? 'admin@demo' : ADMIN_EMAIL).trim().toLowerCase();
+
+/* ================= backends ================= */
+async function firebaseBackend() {
+  const { initializeApp } = await import(FB + 'firebase-app.js');
+  const A = await import(FB + 'firebase-auth.js');
+  const F = await import(FB + 'firebase-firestore.js');
+  const app = initializeApp(firebaseConfig);
+  const auth = A.getAuth(app);
+  let db;
+  try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
+  catch (e) { db = F.getFirestore(app); }
+  const map = s => Object.fromEntries(s.docs.map(d => [d.id, d.data()]));
+  A.getRedirectResult(auth).catch(e => showLoginError(e));
+  return {
+    onAuth: cb => A.onAuthStateChanged(auth, u => cb(u && { uid: u.uid, email: (u.email || '').toLowerCase(), name: u.displayName || '' })),
+    signIn: async () => {
+      const p = new A.GoogleAuthProvider();
+      try { await A.signInWithPopup(auth, p); }
+      catch (e) { if (/popup/.test(e.code || '')) await A.signInWithRedirect(auth, p); else throw e; }
+    },
+    signOut: () => A.signOut(auth),
+    watchAccounts: (admin, email, cb, err) => {
+      const c = F.collection(db, 'accounts');
+      return F.onSnapshot(admin ? c : F.query(c, F.where('email', '==', email)), s => cb(map(s)), err);
+    },
+    watchSub: (acc, sub, cb, err) => F.onSnapshot(F.collection(db, 'accounts', acc, sub), s => cb(map(s)), err),
+    set: (p, d) => F.setDoc(F.doc(db, p), d),
+    del: p => F.deleteDoc(F.doc(db, p)),
+    batch: async ops => { const b = F.writeBatch(db); for (const o of ops) o.op === 'del' ? b.delete(F.doc(db, o.path)) : b.set(F.doc(db, o.path), o.data); await b.commit(); },
+    newId: () => F.doc(F.collection(db, 'x')).id
+  };
+}
+
+function demoBackend() {
+  const KEY = 'hesabat-demo';
+  let D = {};
+  try { D = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) {}
+  const L = new Set();
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) {} setTimeout(() => L.forEach(f => f()), 0); };
+  const watch = f => { L.add(f); setTimeout(f, 0); return () => L.delete(f); };
+  const email = (qs.get('demo') || 'admin@demo').toLowerCase();
+  const copy = d => JSON.parse(JSON.stringify(d));
+  return {
+    onAuth: cb => setTimeout(() => cb({ uid: 'u-' + email, email, name: email.split('@')[0] }), 0),
+    signIn: async () => {},
+    signOut: async () => { location.search = ''; },
+    watchAccounts: (admin, em, cb) => watch(() => {
+      const o = {};
+      for (const p in D) { const m = p.match(/^accounts\/([^/]+)$/); if (m && (admin || D[p].email === em)) o[m[1]] = D[p]; }
+      cb(o);
+    }),
+    watchSub: (acc, sub, cb) => watch(() => {
+      const pre = `accounts/${acc}/${sub}/`, o = {};
+      for (const p in D) if (p.startsWith(pre) && !p.slice(pre.length).includes('/')) o[p.slice(pre.length)] = D[p];
+      cb(o);
+    }),
+    set: async (p, d) => { D[p] = copy(d); save(); },
+    del: async p => { delete D[p]; save(); },
+    batch: async ops => { for (const o of ops) { if (o.op === 'del') delete D[o.path]; else D[o.path] = copy(o.data); } save(); },
+    newId: () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+  };
+}
+
+/* ================= state ================= */
+const S = { user: null, admin: false, accounts: {}, tx: {}, rules: {}, loaded: {}, sel: '', month: today().slice(0, 7), ready: false };
+const subs = {};
+let B, unsubAcc = null;
+const P = (acc, sub, id) => `accounts/${acc}/${sub}/${id}`;
+const accList = () => Object.entries(S.accounts).sort((a, b) => (a[1].order || 0) - (b[1].order || 0));
+const aname = id => (S.accounts[id] && S.accounts[id].name) || '';
+const cats = id => (S.accounts[id] && S.accounts[id].cats) || [];
+const srcs = id => (S.accounts[id] && S.accounts[id].srcs) || [];
+
+function show(v) { for (const id of ['v-wait', 'v-login', 'v-nolink', 'v-app']) $('#' + id).hidden = id !== v; }
+function showLoginError(e) { if (e && e.code) $('#lerr').textContent = 'ما قدرتش أدخلك (' + e.code + ')'; }
+async function save(fn, ok) {
+  try { await fn(); if (ok) toast(ok); }
+  catch (e) { toast('ما اتحفظش: ' + (e.code || e.message || '')); }
+}
+function fail(e) {
+  const n = $('#nt'); n.hidden = false;
+  n.textContent = e && e.code === 'permission-denied' ? 'مفيش صلاحية. اتأكد إن قواعد Firestore متحطة وإن الإيميل صح.' : 'حصلت مشكلة في الاتصال: ' + ((e && (e.code || e.message)) || '');
+}
+
+function stopAll() {
+  if (unsubAcc) unsubAcc(); unsubAcc = null;
+  for (const k in subs) { subs[k].forEach(f => f()); delete subs[k]; }
+  Object.assign(S, { accounts: {}, tx: {}, rules: {}, loaded: {}, ready: false });
+}
+function syncSubs() {
+  for (const id in S.accounts) if (!subs[id]) {
+    S.tx[id] = {}; S.rules[id] = {};
+    subs[id] = [
+      B.watchSub(id, 'tx', m => { S.tx[id] = m; S.loaded[id] |= 1; render(); runRules(id); }, fail),
+      B.watchSub(id, 'rules', m => { S.rules[id] = m; S.loaded[id] |= 2; render(); runRules(id); }, fail)
+    ];
+  }
+  for (const id in subs) if (!S.accounts[id]) { subs[id].forEach(f => f()); delete subs[id]; }
+}
+
+/* ================= math ================= */
+function stats(acc) {
+  const r = { bal: 0, sav: 0, in: 0, out: 0, tout: 0, cats: {} };
+  for (const t of Object.values(S.tx[acc] || {})) {
+    const a = +t.amount || 0, m = (t.date || '').slice(0, 7) === S.month;
+    switch (t.type) {
+      case 'income': case 'tin': r.bal += a; if (m) r.in += a; break;
+      case 'expense': r.bal -= a; if (m) { r.out += a; const c = t.cat || 'بدون بند'; r.cats[c] = (r.cats[c] || 0) + a; } break;
+      case 'saving': r.bal -= a; r.sav += a; break;
+      case 'withdraw': r.bal += a; r.sav -= a; break;
+      case 'tout': r.bal -= a; if (m) r.tout += a; break;
+    }
+  }
+  return r;
+}
+const plus = t => t.type === 'income' || t.type === 'tin' || t.type === 'withdraw';
+function monthIn(acc, mk) { let s = 0; for (const t of Object.values(S.tx[acc] || {})) if ((t.date || '').slice(0, 7) === mk && (t.type === 'income' || t.type === 'tin')) s += +t.amount || 0; return s; }
+const ruleAmt = (acc, r, mk) => r.pct ? Math.round(monthIn(acc, mk) * (+r.amount || 0)) / 100 : (+r.amount || 0);
+function pending(acc) { const mk = today().slice(0, 7); let s = 0; for (const r of Object.values(S.rules[acc] || {})) if (r.active && r.every === 'monthly' && r.last !== mk) s += ruleAmt(acc, r, mk); return s; }
+
+/* ================= automatic fixed items ================= */
+const running = {};
+async function runRules(acc) {
+  if (S.loaded[acc] !== 3 || running[acc]) return;
+  running[acc] = true;
+  try {
+    const now = new Date(), mk = today().slice(0, 7);
+    for (const [id, r] of Object.entries(S.rules[acc] || {})) {
+      if (!r.active || r.every === 'manual') continue;
+      let key;
+      if (r.every === 'monthly') { if (now.getDate() < (+r.day || 1)) continue; key = mk; }
+      else { const wd = (now.getDay() + 1) % 7; if (wd < (+r.day || 0)) continue; const d = new Date(now); d.setDate(d.getDate() - wd); key = 'w' + ymd(d); }
+      if (r.last === key) continue;
+      const tid = 'a-' + id + '-' + key, ops = [];
+      if (!S.tx[acc][tid]) {
+        const amt = ruleAmt(acc, r, mk);
+        if (!(amt > 0)) continue;
+        ops.push({ op: 'set', path: P(acc, 'tx', tid), data: { type: r.kind === 'saving' ? 'saving' : 'expense', amount: amt, cat: r.cat || '', note: (r.name || 'بند ثابت') + ' · تلقائي', date: today(), ts: Date.now(), auto: id } });
+        toast('اتخصم تلقائي: ' + (r.name || '') + ' ' + fm(amt) + ' ج');
+      }
+      ops.push({ op: 'set', path: P(acc, 'rules', id), data: { ...r, last: key } });
+      await B.batch(ops);
+    }
+  } catch (e) { fail(e); }
+  running[acc] = false;
+}
+
+/* ================= render ================= */
+function render() {
+  if (!S.user) return;
+  const list = accList();
+  if (!list.length && !S.admin) { if (S.ready) { $('#nle').textContent = S.user.email; show('v-nolink'); } return; }
+  show('v-app');
+  $('#who').textContent = S.user.email + (DEMO ? ' (تجربة)' : '');
+  $('#adm').hidden = !S.admin;
+  $('#setup').hidden = !!list.length; $('#body').hidden = !list.length;
+  $('#ophint').textContent = S.admin ? 'الحسابات، ربط إيميل كل أخت بحسابها، والبنود ومصادر الدخل.' : 'البنود ومصادر الدخل بتوعك.';
+  if (DEMO) { const n = $('#nt'); n.hidden = false; n.textContent = 'وضع التجربة: البيانات على الجهاز ده بس. حط إعدادات Firebase في firebase-config.js عشان تشتغل بجد.'; }
+  if (!S.accounts[S.sel]) S.sel = (list[0] || [''])[0];
+  const [y, m] = S.month.split('-'); $('#ml').textContent = MON[+m - 1] + ' ' + y;
+  $('#accs').hidden = list.length < 2;
+  $('#accs').innerHTML = list.map(([id, a]) => `<button data-acc="${esc(id)}" class="${id === S.sel ? 'on' : ''} ${a.parent ? 'sub' : ''}">${esc(a.name)}<small>${fm(stats(id).bal)} ج</small></button>`).join('');
+  $('#acts').innerHTML = `<button data-t="expense"><i>−</i>مصروف</button><button data-t="income"><i>+</i>دخل</button>${S.admin && list.length > 1 ? '<button data-t="transfer"><i>⇄</i>تحويل</button>' : ''}<button data-t="saving"><i>◎</i>تحويش</button>`;
+  if (!list.length) return;
+  const sel = S.sel, c = stats(sel), pd = pending(sel);
+  $('#hl').textContent = 'الصافي المتاح · ' + aname(sel) + (pd ? ' (بعد الثابت اللي لسه هيتخصم)' : '');
+  $('#hb').innerHTML = esc(fm(c.bal - pd)) + '<span>ج.م</span>';
+  $('#st').innerHTML = `<div class="s"><small>دخل الشهر</small><b>${fm(c.in)}</b></div><div class="p"><small>صرف الشهر</small><b>${fm(c.out)}</b></div><div><small>المحوّش</small><b>${fm(c.sav)}</b></div><div><small>${pd ? 'ثابت هيتخصم' : c.tout ? 'اتحوّل لحسابات تانية' : 'الرصيد الفعلي'}</small><b>${fm(pd || c.tout || c.bal)}</b></div>`;
+  const ae = document.activeElement, typing = ae && ae.closest && ae.closest('#acf'), draft = typing ? ae.value : '';
+  $('#qk').innerHTML = cats(sel).map(k => `<button class="qc" data-cat="${esc(k)}">${esc(k)}</button>`).join('') + `<form class="addc" id="acf"><input name="c" placeholder="+ بند جديد لـ${esc(aname(sel))}" aria-label="بند جديد"><button class="qc">إضافة</button></form>`;
+  if (typing) { const i = $('#acf').c; i.value = draft; i.focus(); }
+  const byc = Object.entries(c.cats).sort((a, b) => b[1] - a[1]), mx = byc.length ? byc[0][1] : 1;
+  $('#bc').innerHTML = byc.length ? byc.map(([k, v]) => `<div class="bar"><div class="l"><span>${esc(k)}</span><b>${fm(v)} ج</b></div><div class="t"><i style="width:${Math.max(3, v / mx * 100)}%"></i></div></div>`).join('') : '<div class="empty">مفيش صرف على الحساب ده الشهر ده.</div>';
+  const txs = Object.entries(S.tx[sel] || {}).filter(([, t]) => (t.date || '').slice(0, 7) === S.month).sort((a, b) => (b[1].date || '').localeCompare(a[1].date || '') || (b[1].ts || 0) - (a[1].ts || 0));
+  let h = '', ld = '';
+  for (const [id, t] of txs) {
+    if (t.date !== ld) { if (ld) h += '</ul>'; ld = t.date; const d = new Date(t.date + 'T12:00'); h += `<p class="day">${DAYS[(d.getDay() + 1) % 7]} ${d.getDate()} ${MON[d.getMonth()]}</p><ul class="tx">`; }
+    const pl = plus(t), sv = t.type === 'saving' || t.type === 'withdraw';
+    const title = t.type === 'expense' ? (t.cat || 'مصروف') : t.type === 'tin' ? 'تحويل من ' + (t.fromName || '') : t.type === 'tout' ? 'تحويل لـ' + (t.toName || '') : t.type === 'income' ? 'دخل' + (t.src ? ' · من ' + t.src : '') : TL[t.type];
+    const canDel = S.admin || t.type !== 'tin';
+    h += `<li><span class="d ${sv ? 'sv' : pl ? 'in' : ''}"></span><div class="m"><b>${esc(title)}</b>${t.note ? `<small>${esc(t.note)}</small>` : ''}</div><span class="a ${pl ? 'in' : 'out'}">${pl ? '+' : '−'}${esc(fm(t.amount))}</span>${canDel ? `<button class="x" data-del="${esc(id)}" aria-label="مسح">×</button>` : ''}</li>`;
+  }
+  $('#tl').innerHTML = txs.length ? h + '</ul>' : '<div class="empty">مفيش حركات الشهر ده.</div>';
+  const rules = Object.entries(S.rules[sel] || {});
+  $('#rl').innerHTML = rules.length ? rules.map(([id, r]) => {
+    const when = r.every === 'monthly' ? 'شهري يوم ' + (r.day || 1) : r.every === 'weekly' ? 'أسبوعي يوم ' + DAYS[+r.day || 0] : 'يدوي';
+    return `<div class="rule ${r.active ? '' : 'off'}"><div class="m"><b>${esc(r.name || 'بند')}</b><span class="k">${r.kind === 'saving' ? 'تحويش' : 'مصروف ثابت'}</span><small>${r.pct ? esc(r.amount) + '% من دخل الشهر' : esc(fm(r.amount)) + ' ج'} · ${esc(when)}${r.active ? '' : ' · متوقف'}</small></div><button data-run="${esc(id)}">اخصم دلوقتي</button><button data-edit="${esc(id)}">تعديل</button></div>`;
+  }).join('') : '<div class="empty">مفيش بنود ثابتة على الحساب ده.</div>';
+}
+
+/* ================= sheets ================= */
+const ov = $('#ovl'), sh = $('#sh');
+const open = html => { sh.innerHTML = html; ov.classList.add('open'); };
+const close = () => { ov.classList.remove('open'); sh.innerHTML = ''; };
+ov.addEventListener('click', e => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+const radios = (name, items, val) => `<div class="chips">${items.map(([v, l]) => `<label class="chip"><input type="radio" name="${name}" value="${esc(v)}" ${v === val ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>`;
+const accItems = () => accList().map(([id, a]) => [id, a.name]);
+const num = v => parseFloat(String(v || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[,٬]/g, '').replace('٫', '.'));
+
+function openTx(p = {}) {
+  let t = p.type || 'expense';
+  if (t === 'transfer' && !S.admin) t = 'expense';
+  const to = S.accounts[p.acc] ? p.acc : S.sel;
+  const from = p.from || (S.accounts[to] && S.accounts[to].parent) || '';
+  const types = Object.entries(TL).filter(([k]) => k !== 'transfer' || (S.admin && accList().length > 1));
+  const many = accList().length > 1;
+  open(`<form id="txf" data-t="${t}"><h3>تسجيل حركة<button type="button" data-close aria-label="قفل">×</button></h3>
+  <div class="f">${radios('type', types, t)}</div>
+  <div class="f"><input class="amt" name="amount" inputmode="decimal" placeholder="المبلغ" value="${p.amount ? esc(p.amount) : ''}" aria-label="المبلغ"></div>
+  <div class="f g-from"><span>من حساب</span>${radios('from', accItems(), from)}</div>
+  <div class="f" ${many ? '' : 'hidden'}><span id="accl">${t === 'transfer' ? 'إلى حساب' : 'الحساب'}</span>${radios('acc', accItems(), to)}</div>
+  <div class="f g-cat"><span>البند</span><div id="cl">${radios('cat', cats(to).map(c => [c, c]), p.cat || '')}</div><input name="newcat" placeholder="أو اكتب بند جديد يتحفظ للحساب ده" style="margin-top:8px"></div>
+  <div class="f g-src"><span>جاي منين</span><div id="srl">${radios('src', srcs(to).map(s => [s, s]), p.src || '')}</div><input name="newsrc" placeholder="أو اكتب مصدر جديد يتحفظ للحساب ده" style="margin-top:8px"></div>
+  <div class="row2"><div class="f"><label for="nn">ملاحظة</label><input id="nn" name="note" value="${esc(p.note || '')}"></div>
+  <div class="f"><label for="dd">التاريخ</label><input id="dd" type="date" name="date" value="${esc(p.date || today())}"></div></div>
+  <div class="sv"><button class="btn">حفظ</button></div></form>`);
+  const f = $('#txf');
+  f.addEventListener('change', e => {
+    if (e.target.name === 'type') { f.dataset.t = e.target.value; $('#accl').textContent = e.target.value === 'transfer' ? 'إلى حساب' : 'الحساب'; }
+    if (e.target.name === 'acc') { const a = e.target.value; $('#cl').innerHTML = radios('cat', cats(a).map(c => [c, c]), ''); $('#srl').innerHTML = radios('src', srcs(a).map(s => [s, s]), ''); }
+  });
+  if (!p.amount) setTimeout(() => f.amount.focus(), 60);
+  f.addEventListener('submit', e => {
+    e.preventDefault();
+    const fd = new FormData(f), type = fd.get('type'), amount = num(fd.get('amount')), acc = fd.get('acc');
+    if (!(amount > 0)) return toast('اكتب مبلغ صحيح');
+    if (!acc) return toast('اختار الحساب');
+    const base = { amount, note: fd.get('note') || '', date: fd.get('date') || today(), ts: Date.now() };
+    const nc = String(fd.get('newcat') || '').trim(), ns = String(fd.get('newsrc') || '').trim();
+    if (type === 'transfer') {
+      const fr = fd.get('from');
+      if (!fr || fr === acc) return toast('اختار حسابين مختلفين للتحويل');
+      const id = B.newId();
+      save(() => B.batch([
+        { op: 'set', path: P(fr, 'tx', id), data: { ...base, type: 'tout', to: acc, toName: aname(acc) } },
+        { op: 'set', path: P(acc, 'tx', id), data: { ...base, type: 'tin', from: fr, fromName: aname(fr) } }
+      ]), 'اتحوّل ' + fm(amount) + ' ج من ' + aname(fr) + ' لـ' + aname(acc));
+    } else {
+      const t = { ...base, type };
+      if (type === 'expense') t.cat = nc || fd.get('cat') || '';
+      if (type === 'income') { const s = ns || fd.get('src'); if (s) t.src = s; }
+      const ops = [{ op: 'set', path: P(acc, 'tx', B.newId()), data: t }];
+      const a = S.accounts[acc], upd = { ...a };
+      if (type === 'expense' && nc && !cats(acc).includes(nc)) upd.cats = [...cats(acc), nc];
+      if (type === 'income' && ns && !srcs(acc).includes(ns)) upd.srcs = [...srcs(acc), ns];
+      if (upd.cats !== a.cats || upd.srcs !== a.srcs) ops.push({ op: 'set', path: 'accounts/' + acc, data: upd });
+      save(() => B.batch(ops), TL[type] + ' ' + fm(amount) + ' ج · ' + aname(acc));
+    }
+    close();
+  });
+}
+
+function openRule(id) {
+  const acc = S.sel;
+  const r = id ? S.rules[acc][id] : { kind: 'expense', every: 'monthly', day: 1, active: true, amount: '' };
+  open(`<form id="rf"><h3>${id ? 'تعديل بند ثابت' : 'بند ثابت جديد'} · ${esc(aname(acc))}<button type="button" data-close aria-label="قفل">×</button></h3>
+  <div class="f">${radios('kind', [['expense', 'مصروف ثابت'], ['saving', 'تحويش']], r.kind)}</div>
+  <div class="f"><label for="rn">الاسم</label><input id="rn" name="name" value="${esc(r.name || '')}"></div>
+  <div class="row2"><div class="f"><label for="ra">المبلغ أو النسبة</label><input id="ra" name="amount" inputmode="decimal" value="${esc(r.amount)}"></div>
+  <div class="f"><span>نوعه</span>${radios('pct', [['0', 'جنيه'], ['1', '% من الدخل']], r.pct ? '1' : '0')}</div></div>
+  <div class="f"><span>البند (للمصروف)</span>${radios('cat', cats(acc).map(c => [c, c]), r.cat || '')}</div>
+  <div class="f"><span>بيتخصم إمتى</span>${radios('every', [['monthly', 'كل شهر'], ['weekly', 'كل أسبوع'], ['manual', 'يدوي بس']], r.every)}</div>
+  <div class="f"><label for="rd">اليوم (رقم اليوم في الشهر، أو للأسبوعي: 0=السبت … 6=الجمعة)</label><input id="rd" name="day" type="number" min="0" max="28" value="${esc(r.day ?? 1)}"></div>
+  <div class="f"><span>الحالة</span>${radios('active', [['1', 'شغال'], ['0', 'متوقف']], r.active ? '1' : '0')}</div>
+  <div class="sv"><button class="btn">حفظ</button>${id ? '<button type="button" class="btn red" id="rdel">مسح</button>' : ''}</div></form>`);
+  const f = $('#rf');
+  f.addEventListener('submit', e => {
+    e.preventDefault();
+    const fd = new FormData(f), amount = num(fd.get('amount'));
+    if (!(amount > 0)) return toast('اكتب مبلغ أو نسبة');
+    const n = { ...r, name: fd.get('name') || 'بند ثابت', kind: fd.get('kind'), amount, pct: fd.get('pct') === '1', cat: fd.get('cat') || '', every: fd.get('every'), day: +fd.get('day') || 0, active: fd.get('active') === '1' };
+    if (n.every === 'monthly' && !n.day) n.day = 1;
+    save(() => B.set(P(acc, 'rules', id || B.newId()), n), 'اتحفظ البند');
+    close();
+  });
+  const d = $('#rdel');
+  if (d) d.onclick = () => { const old = S.rules[acc][id]; save(() => B.del(P(acc, 'rules', id))); close(); toast('اتمسح البند', () => save(() => B.set(P(acc, 'rules', id), old))); };
+}
+
+function openSettings() {
+  const chipsOf = (id, key) => (S.accounts[id][key] || []).map((c, i) => `<span class="chip"><span>${esc(c)}<button data-rm="${esc(id)}|${key}|${i}" aria-label="مسح">×</button></span></span>`).join('') || '<small style="color:var(--mut)">لسه مفيش</small>';
+  const mine = S.admin ? accList() : accList().filter(([id]) => id === S.sel);
+  open(`<h3>الإعدادات<button type="button" data-close aria-label="قفل">×</button></h3>
+  ${mine.map(([id, a]) => `<div class="acard">
+    ${S.admin ? `<div class="f"><label>اسم الحساب</label><input data-set="${esc(id)}|name" value="${esc(a.name)}"></div>
+    <div class="f"><label>إيميل جوجل للي هيسجل في الحساب ده (اختياري)</label><input data-set="${esc(id)}|email" type="email" dir="ltr" value="${esc(a.email || '')}" placeholder="name@gmail.com"></div>
+    <div class="f"><label>تابع لـ</label><select data-set="${esc(id)}|parent"><option value="">مستقل</option>${accList().filter(([x]) => x !== id).map(([x, b]) => `<option value="${esc(x)}" ${a.parent === x ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>` : `<b>${esc(a.name)}</b>`}
+    <div class="f"><span>بنود الصرف</span><div class="chips">${chipsOf(id, 'cats')}</div></div>
+    <div class="f" style="margin:0"><span>مصادر الدخل</span><div class="chips">${chipsOf(id, 'srcs')}</div></div></div>`).join('')}
+  ${S.admin ? `<form id="af" class="acard"><div class="f"><label for="an">حساب جديد</label><input id="an" name="n" placeholder="الاسم"></div><button class="btn ghost" style="width:100%">إضافة حساب</button></form>` : ''}`);
+  sh.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
+    const [id, key, i] = b.dataset.rm.split('|'), a = S.accounts[id], l = [...(a[key] || [])];
+    l.splice(+i, 1);
+    save(() => B.set('accounts/' + id, { ...a, [key]: l })).then(openSettings);
+  });
+  sh.querySelectorAll('[data-set]').forEach(i => i.onchange = () => {
+    const [id, key] = i.dataset.set.split('|'), a = { ...S.accounts[id] };
+    let v = i.value.trim(); if (key === 'email') v = v.toLowerCase();
+    if (key === 'name' && !v) return;
+    if (v) a[key] = v; else delete a[key];
+    save(() => B.set('accounts/' + id, a), 'اتحفظ');
+  });
+  const af = $('#af');
+  if (af) af.onsubmit = e => { e.preventDefault(); const n = af.n.value.trim(); if (!n) return; save(() => B.set('accounts/' + B.newId(), { name: n, order: accList().length })).then(openSettings); };
+}
+
+/* ================= text / voice parsing ================= */
+const norm = s => String(s).replace(/[ً-ٟـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/٫/g, '.').toLowerCase();
+const NW = { 'واحد': 1, 'اتنين': 2, 'تلاته': 3, 'ثلاثه': 3, 'اربعه': 4, 'خمسه': 5, 'سته': 6, 'سبعه': 7, 'تمانيه': 8, 'ثمانيه': 8, 'تسعه': 9, 'عشره': 10, 'عشرين': 20, 'تلاتين': 30, 'ثلاثين': 30, 'اربعين': 40, 'خمسين': 50, 'ستين': 60, 'سبعين': 70, 'تمانين': 80, 'ثمانين': 80, 'تسعين': 90, 'ميه': 100, 'مايه': 100, 'ميتين': 200, 'تلتميه': 300, 'تلاتميه': 300, 'ربعميه': 400, 'خمسميه': 500, 'ستميه': 600, 'سبعميه': 700, 'تمنميه': 800, 'تسعميه': 900, 'الف': 1000, 'الفين': 2000 };
+function amountOf(t) {
+  const m = t.replace(/,/g, '').match(/\d+(\.\d+)?/);
+  if (m) { let v = parseFloat(m[0]); if (v < 1000 && /^\s*(الاف|الف|ك)/.test(t.slice(m.index + m[0].length))) v *= 1000; return v; }
+  let tot = 0, cur = 0;
+  for (const w of t.split(/\s+/)) { const n = NW[w] ?? NW[w.replace(/^و/, '')]; if (n == null) continue; if (n === 1000 && cur) { tot += cur * 1000; cur = 0; } else if (n >= 1000) tot += n; else cur += n; }
+  return tot + cur;
+}
+function parse(raw) {
+  const t = norm(raw), p = { note: raw.trim() };
+  p.amount = amountOf(t) || '';
+  const hits = accList().filter(([, a]) => t.includes(norm(a.name)));
+  if (/(قبضت|مرتب|ايداع|استلمت|جالي|جاتلي|دخل)/.test(t)) p.type = 'income';
+  else if (/من التحويش/.test(t)) p.type = 'withdraw';
+  else if (/(حوش|تحويش|ادخار)/.test(t)) p.type = 'saving';
+  else if (S.admin && /(حولت|حول|اديت|ادي|بعت)/.test(t) && hits.some(([, a]) => a.parent)) p.type = 'transfer';
+  else p.type = 'expense';
+  if (p.type === 'transfer') { const ch = hits.find(([, a]) => a.parent); p.acc = ch[0]; p.from = ch[1].parent; }
+  else if (hits.length) p.acc = hits[0][0];
+  const ac = p.acc || S.sel;
+  if (p.type === 'expense') for (const c of cats(ac)) { if (norm(c).split(/\s+/).some(w => w.length > 1 && t.includes(w))) { p.cat = c; break; } }
+  if (p.type === 'income') for (const s of srcs(ac)) { if (norm(s).split(/\s+/).some(w => w.length > 1 && t.includes(w))) { p.src = s; break; } }
+  return p;
+}
+$('#sf').addEventListener('submit', e => { e.preventDefault(); const v = $('#si').value.trim(); if (!v) return openTx({ acc: S.sel }); openTx(parse(v)); $('#si').value = ''; });
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+const mic = $('#mic');
+mic.addEventListener('click', () => {
+  if (!SR) { $('#si').focus(); toast('المتصفح ده مش بيدعم الصوت. دوس على مايك الكيبورد واتكلم، وبعدين "سجّل"'); return; }
+  if (rec) { rec.stop(); return; }
+  rec = new SR(); rec.lang = 'ar-EG'; rec.interimResults = true; rec.continuous = false;
+  let fin = '';
+  rec.onresult = e => {
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) fin += r[0].transcript + ' '; else interim += r[0].transcript; }
+    $('#si').value = (fin + interim).trim();
+  };
+  rec.onerror = e => toast(e.error === 'not-allowed' ? 'اسمح للمتصفح يستخدم الميكروفون' : 'ما سمعتش كويس، جرب تاني');
+  rec.onend = () => { mic.classList.remove('on'); rec = null; const v = $('#si').value.trim(); if (fin.trim() && v) { $('#si').value = ''; openTx(parse(v)); } };
+  try { rec.start(); mic.classList.add('on'); toast('اتكلم… ودوس تاني لما تخلص'); } catch (e) { rec = null; }
+});
+
+/* ================= events ================= */
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || sh.contains(b)) return;
+  if (b.dataset.acc) { S.sel = b.dataset.acc; render(); }
+  else if (b.dataset.t) openTx({ type: b.dataset.t, acc: S.sel });
+  else if (b.dataset.cat) openTx({ type: 'expense', acc: S.sel, cat: b.dataset.cat });
+  else if (b.dataset.del) delTx(S.sel, b.dataset.del);
+  else if (b.dataset.edit) openRule(b.dataset.edit);
+  else if (b.dataset.run) {
+    const r = S.rules[S.sel][b.dataset.run], a = ruleAmt(S.sel, r, today().slice(0, 7));
+    if (!(a > 0)) return toast('المبلغ صفر (مفيش دخل الشهر ده للنسبة)');
+    save(() => B.set(P(S.sel, 'tx', B.newId()), { type: r.kind === 'saving' ? 'saving' : 'expense', amount: a, cat: r.cat || '', note: (r.name || '') + ' · يدوي', date: today(), ts: Date.now() }), 'اتخصم ' + fm(a) + ' ج');
+  }
+});
+document.addEventListener('submit', e => { if (e.target.id === 'acf') { e.preventDefault(); const v = e.target.c.value.trim(), a = S.accounts[S.sel]; if (!v || !a || cats(S.sel).includes(v)) return; e.target.c.value = ''; save(() => B.set('accounts/' + S.sel, { ...a, cats: [...cats(S.sel), v] })); } });
+
+function delTx(acc, id) {
+  const t = S.tx[acc][id]; if (!t) return;
+  const ops = [{ op: 'del', path: P(acc, 'tx', id) }], undo = [{ op: 'set', path: P(acc, 'tx', id), data: t }];
+  const other = t.type === 'tout' ? t.to : t.type === 'tin' ? t.from : null;
+  if (other && S.tx[other] && S.tx[other][id]) { ops.push({ op: 'del', path: P(other, 'tx', id) }); undo.push({ op: 'set', path: P(other, 'tx', id), data: S.tx[other][id] }); }
+  save(() => B.batch(ops));
+  toast('اتمسحت الحركة', () => save(() => B.batch(undo)));
+}
+
+$('#ar').onclick = () => openRule();
+$('#op').onclick = openSettings;
+$('#gin').onclick = () => B.signIn().catch(showLoginError);
+$('#so').onclick = $('#so2').onclick = () => B.signOut();
+$('#mk5').onclick = () => save(() => B.batch([
+  { op: 'set', path: 'accounts/me', data: { name: 'أنا', order: 0 } },
+  { op: 'set', path: 'accounts/mom', data: { name: 'والدتي', order: 1 } },
+  { op: 'set', path: 'accounts/dad', data: { name: 'والدي', order: 2 } },
+  { op: 'set', path: 'accounts/jumana', data: { name: 'جمانة', order: 3, parent: 'dad', ...(DEMO ? { email: 'jumana@demo' } : {}) } },
+  { op: 'set', path: 'accounts/sumaya', data: { name: 'سمية', order: 4, parent: 'dad', ...(DEMO ? { email: 'sumaya@demo' } : {}) } }
+]), 'اتعملت الحسابات');
+const shift = k => { let [y, m] = S.month.split('-').map(Number); m += k; if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; } S.month = y + '-' + pad(m); render(); };
+$('#pm').onclick = () => shift(-1); $('#nm').onclick = () => shift(1);
+$('#ex').onclick = async () => {
+  const rows = Object.values(S.tx[S.sel] || {}).filter(t => (t.date || '').slice(0, 7) === S.month).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const txt = ['كشف ' + aname(S.sel) + ' — ' + $('#ml').textContent, ...rows.map(t => [t.date, TL[t.type] || (t.type === 'tin' ? 'تحويل وارد' : 'تحويل صادر'), t.cat || t.src || '', (plus(t) ? '' : '-') + t.amount, t.note || ''].join('\t'))].join('\n');
+  try { await navigator.clipboard.writeText(txt); toast('اتنسخ الكشف'); } catch (e) { toast('ما قدرتش أنسخ'); }
+};
+let tmr;
+function toast(msg, undo) {
+  const t = $('#toast'), u = $('#tu');
+  $('#tt').textContent = msg; u.hidden = !undo;
+  u.onclick = () => { undo(); t.classList.remove('show'); };
+  t.classList.add('show'); clearTimeout(tmr); tmr = setTimeout(() => t.classList.remove('show'), undo ? 5000 : 2600);
+}
+
+/* ================= start ================= */
+try {
+  B = DEMO ? demoBackend() : await firebaseBackend();
+  B.onAuth(u => {
+    stopAll(); S.user = u; S.admin = !!u && !!ADMIN && u.email === ADMIN;
+    if (!u) return show('v-login');
+    show('v-wait');
+    let first = true;
+    unsubAcc = B.watchAccounts(S.admin, u.email, acc => {
+      S.accounts = acc; if (first) { first = false; S.ready = true; }
+      syncSubs(); render();
+    }, e => { S.ready = true; if (!S.admin) { $('#nle').textContent = u.email; show('v-nolink'); } else { show('v-app'); fail(e); } });
+  });
+} catch (e) {
+  $('#waitmsg').textContent = 'ما قدرتش أشغّل التطبيق: ' + (e.message || e);
+}
