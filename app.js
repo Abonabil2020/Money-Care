@@ -35,7 +35,7 @@ async function firebaseBackend() {
     signOut: () => A.signOut(auth),
     watchAccounts: (admin, email, cb, err) => {
       const c = F.collection(db, 'accounts');
-      return F.onSnapshot(admin ? c : F.query(c, F.where('email', '==', email)), s => cb(map(s)), err);
+      return F.onSnapshot(admin ? c : F.query(c, F.where('members', 'array-contains', email)), s => cb(map(s)), err);
     },
     watchSub: (acc, sub, cb, err) => F.onSnapshot(F.collection(db, 'accounts', acc, sub), s => cb(map(s)), err),
     set: (p, d) => F.setDoc(F.doc(db, p), d),
@@ -60,7 +60,7 @@ function demoBackend() {
     signOut: async () => { location.search = ''; },
     watchAccounts: (admin, em, cb) => watch(() => {
       const o = {};
-      for (const p in D) { const m = p.match(/^accounts\/([^/]+)$/); if (m && (admin || D[p].email === em)) o[m[1]] = D[p]; }
+      for (const p in D) { const m = p.match(/^accounts\/([^/]+)$/); if (m && (admin || (D[p].members || []).includes(em))) o[m[1]] = D[p]; }
       cb(o);
     }),
     watchSub: (acc, sub, cb) => watch(() => {
@@ -84,6 +84,21 @@ const accList = () => Object.entries(S.accounts).sort((a, b) => (a[1].order || 0
 const aname = id => (S.accounts[id] && S.accounts[id].name) || '';
 const cats = id => (S.accounts[id] && S.accounts[id].cats) || [];
 const srcs = id => (S.accounts[id] && S.accounts[id].srcs) || [];
+const members = a => (a && (a.members || (a.email ? [a.email] : []))) || [];
+// accounts from older versions kept one 'email'; move it into 'members', and let an account under someone's account inherit their access
+let migrated = false;
+function migrate() {
+  if (!S.admin || migrated) return; migrated = true;
+  const ops = [];
+  for (const [id, a] of Object.entries(S.accounts)) {
+    if (a.members && !('email' in a)) continue;
+    const m = new Set(members(a));
+    if (!a.members && a.parent && S.accounts[a.parent]) members(S.accounts[a.parent]).forEach(x => m.add(x));
+    const d = { ...a, members: [...m] }; delete d.email;
+    ops.push({ op: 'set', path: 'accounts/' + id, data: d });
+  }
+  if (ops.length) B.batch(ops).catch(fail);
+}
 
 function show(v) { for (const id of ['v-wait', 'v-login', 'v-nolink', 'v-app']) $('#' + id).hidden = id !== v; }
 function showLoginError(e) {
@@ -305,7 +320,7 @@ function openRule(id) {
 function openSettings() {
   if (!S.admin) return openAccount(S.sel, true);
   const rows = accList().map(([id, a]) => {
-    const who = a.email ? 'بيدخله: ' + uname(a.email) : 'إنت بس اللي بتسجل فيه';
+    const mem = members(a), who = mem.length ? 'بيدخله: ' + mem.map(uname).join('، ') : 'إنت بس اللي بتسجل فيه';
     const par = a.parent ? 'فلوسه من: ' + aname(a.parent) : 'حساب مستقل';
     return `<button type="button" class="arow" data-open="${esc(id)}"><span class="an">${a.parent ? '↳ ' : ''}${esc(a.name)}</span><small>${esc(who)} · ${esc(par)}</small><i>تعديل ‹</i></button>`;
   }).join('');
@@ -330,7 +345,7 @@ function openSettings() {
 function openAccount(id, solo) {
   const a = S.accounts[id];
   if (!a) return solo ? close() : openSettings();
-  const draft = { cats: [...cats(id)], srcs: [...srcs(id)] };
+  const draft = { cats: [...cats(id)], srcs: [...srcs(id)], mem: members(a).map(uname) };
   const others = accList().filter(([x, b]) => x !== id && b.parent !== id);
   const n = k => S.admin ? k + '. ' : '';
   const head = solo
@@ -339,8 +354,9 @@ function openAccount(id, solo) {
   open(`${head}<form id="accf">
   ${S.admin ? `
   <div class="sec"><b>١. اسم الحساب</b><p class="hint">الاسم اللي بيظهر فوق في صف الحسابات.</p><input name="accname" value="${esc(a.name)}" aria-label="اسم الحساب"></div>
-  <div class="sec"><b>٢. حد تاني هيدخل الحساب ده من موبايله؟</b><p class="hint">لو صاحب الحساب ده هيسجل مصاريفه بنفسه، اكتب اسم المستخدم اللي عملته له في Firebase. لو إنت بس اللي هتسجل فيه، سيبها فاضية.</p><input name="user" dir="ltr" autocapitalize="none" spellcheck="false" value="${esc(uname(a.email))}" placeholder="اسم المستخدم" aria-label="اسم المستخدم"></div>
-  <div class="sec"><b>٣. فلوس الحساب ده بتيجي من حساب تاني؟</b><p class="hint">لو اخترت حساب هنا، هتقدر تحوّل فلوس منه للحساب ده.</p>${radios('parent', [['', 'لأ، حساب مستقل'], ...others.map(([x, b]) => [x, 'أيوه، من ' + b.name])], a.parent || '')}</div>` : `<p class="hint" style="margin-top:-6px">${esc(a.name)}</p>`}
+  <div class="sec"><b>٢. مين غيرك هيسجل في الحساب ده من موبايله؟</b><p class="hint">اكتب اسم المستخدم اللي عملته له في Firebase ودوس إضافة. ممكن تضيف أكتر من حد. لو إنت بس اللي هتسجل فيه، سيبها فاضية.</p><div class="chips" id="em"></div>
+    <div class="smart" style="margin-top:8px"><input id="nu" dir="ltr" autocapitalize="none" spellcheck="false" placeholder="اسم المستخدم" aria-label="اسم المستخدم"><button type="button" class="btn ghost" id="nub">إضافة</button></div></div>
+  <div class="sec"><b>٣. فلوس الحساب ده بتيجي من حساب تاني؟</b><p class="hint">لو اخترت حساب هنا، هتقدر تحوّل فلوس منه للحساب ده، واللي بيسجلوا في الحساب اللي اخترته هيقدروا يسجلوا هنا كمان.</p>${radios('parent', [['', 'لأ، حساب مستقل'], ...others.map(([x, b]) => [x, 'أيوه، من ' + b.name])], a.parent || '')}</div>` : `<p class="hint" style="margin-top:-6px">${esc(a.name)}</p>`}
   <div class="sec"><b>${n('٤')}بنود الصرف</b><p class="hint">الاختيارات اللي بتظهر لما تسجل مصروف على الحساب ده. علامة × بتمسح البند.</p><div class="chips" id="ec"></div>
     <div class="smart" style="margin-top:8px"><input id="nc" placeholder="بند جديد، مثلاً: أكل" aria-label="بند جديد"><button type="button" class="btn ghost" id="ncb">إضافة</button></div></div>
   <div class="sec"><b>${n('٥')}مصادر الدخل</b><p class="hint">الاختيارات اللي بتظهر لما تسجل دخل، زي "مرتب" أو "والدي".</p><div class="chips" id="es"></div>
@@ -349,8 +365,8 @@ function openAccount(id, solo) {
   ${S.admin ? `<button type="button" class="btn red" style="width:100%;margin-top:18px;height:44px" id="delacc">مسح الحساب ده</button>` : ''}
   </form>`);
   const draw = () => {
-    for (const [key, el] of [['cats', '#ec'], ['srcs', '#es']])
-      $(el).innerHTML = draft[key].map((c, i) => `<span class="chip"><span>${esc(c)}<button type="button" data-x="${key}|${i}" aria-label="مسح ${esc(c)}">×</button></span></span>`).join('') || '<small style="color:var(--mut)">لسه مفيش</small>';
+    for (const [key, el] of [['cats', '#ec'], ['srcs', '#es'], ['mem', '#em']])
+      if ($(el)) $(el).innerHTML = draft[key].map((c, i) => `<span class="chip"><span>${esc(c)}<button type="button" data-x="${key}|${i}" aria-label="مسح ${esc(c)}">×</button></span></span>`).join('') || '<small style="color:var(--mut)">لسه مفيش</small>';
     sh.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { const [k, i] = b.dataset.x.split('|'); draft[k].splice(+i, 1); draw(); });
   };
   const adder = (inp, btn, key) => {
@@ -358,18 +374,20 @@ function openAccount(id, solo) {
     $(btn).onclick = go;
     $(inp).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
   };
-  adder('#nc', '#ncb', 'cats'); adder('#ns', '#nsb', 'srcs'); draw();
+  adder('#nc', '#ncb', 'cats'); adder('#ns', '#nsb', 'srcs'); if ($('#nu')) adder('#nu', '#nub', 'mem'); draw();
   const back = $('#back'); if (back) back.onclick = openSettings;
   const f = $('#accf');
   f.onsubmit = e => {
     e.preventDefault();
-    for (const [inp, key] of [['#nc', 'cats'], ['#ns', 'srcs']]) { const v = $(inp).value.trim(); if (v && !draft[key].includes(v)) draft[key].push(v); }
+    for (const [inp, key] of [['#nc', 'cats'], ['#ns', 'srcs'], ['#nu', 'mem']]) { if (!$(inp)) continue; const v = $(inp).value.trim(); if (v && !draft[key].includes(v)) draft[key].push(v); }
     const d = { ...a, cats: draft.cats, srcs: draft.srcs };
     if (S.admin) {
       const nm = f.accname.value.trim(); if (!nm) return toast('اكتب اسم الحساب');
       d.name = nm;
-      const u = f.user.value.trim(); if (u) d.email = toEmail(u); else delete d.email;
-      const pr = new FormData(f).get('parent'); if (pr) d.parent = pr; else delete d.parent;
+      const m = new Set(draft.mem.map(toEmail)); delete d.email;
+      const pr = new FormData(f).get('parent');
+      if (pr) { if (pr !== a.parent && S.accounts[pr]) members(S.accounts[pr]).forEach(x => m.add(x)); d.parent = pr; } else delete d.parent;
+      d.members = [...m];
     }
     S.accounts[id] = d; render();
     save(() => B.set('accounts/' + id, d), 'اتحفظ');
@@ -466,8 +484,8 @@ const FIVE = () => [
   { op: 'set', path: 'accounts/me', data: { name: 'عبدالرحمن', order: 0 } },
   { op: 'set', path: 'accounts/mom', data: { name: 'والدتي', order: 1 } },
   { op: 'set', path: 'accounts/dad', data: { name: 'والدي', order: 2 } },
-  { op: 'set', path: 'accounts/jumana', data: { name: 'جمانة', order: 3, parent: 'dad', email: DEMO ? 'jumana@demo' : toEmail('jumana') } },
-  { op: 'set', path: 'accounts/sumaya', data: { name: 'سمية', order: 4, parent: 'dad', email: DEMO ? 'sumaya@demo' : toEmail('sumaya') } }
+  { op: 'set', path: 'accounts/jumana', data: { name: 'جمانة', order: 3, parent: 'dad', members: [DEMO ? 'jumana@demo' : toEmail('jumana')] } },
+  { op: 'set', path: 'accounts/sumaya', data: { name: 'سمية', order: 4, parent: 'dad', members: [DEMO ? 'sumaya@demo' : toEmail('sumaya')] } }
 ];
 $('#mk5').onclick = () => save(() => B.batch(FIVE()), 'اتعملت الحسابات');
 function resetAll() {
@@ -506,7 +524,7 @@ try {
     show('v-wait');
     let first = true;
     unsubAcc = B.watchAccounts(S.admin, u.email, acc => {
-      S.accounts = acc; if (first) { first = false; S.ready = true; }
+      S.accounts = acc; if (first) { first = false; S.ready = true; migrate(); }
       syncSubs(); render();
     }, e => { S.ready = true; if (!S.admin) { $('#nle').textContent = uname(u.email); show('v-nolink'); } else { show('v-app'); fail(e); } });
   });

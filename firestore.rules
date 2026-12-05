@@ -9,15 +9,15 @@ service cloud.firestore {
     function isAdmin() {
       return signedIn() && request.auth.token.email == 'abdelrahman@money-care.app';
     }
-    // العضو: صاحب اسم المستخدم المربوط بالحساب ده (زي جمانة أو سمية)
+    // العضو: أي حد اسم المستخدم بتاعه في قايمة members بتاعة الحساب ده
     function isMember(acc) {
       return signedIn() &&
-        get(/databases/$(database)/documents/accounts/$(acc)).data.get('email', '') == request.auth.token.email;
+        request.auth.token.email in get(/databases/$(database)/documents/accounts/$(acc)).data.get('members', []);
     }
 
     match /accounts/{acc} {
       // المدير بيشوف كل الحسابات، والعضو بيشوف حسابه بس
-      allow read: if isAdmin() || (signedIn() && resource.data.email == request.auth.token.email);
+      allow read: if isAdmin() || (signedIn() && request.auth.token.email in resource.data.members);
       allow create, delete: if isAdmin();
       // العضو يقدر يعدّل بنوده ومصادر دخله بس، مش الاسم ولا اسم المستخدم
       allow update: if isAdmin() ||
