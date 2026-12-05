@@ -130,6 +130,13 @@ function stats(acc) {
   }
   return r;
 }
+const noteLines = n => String(n || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+function noteHtml(n) {
+  const l = noteLines(n);
+  if (!l.length) return '';
+  if (l.length === 1) return `<small>${esc(l[0])}</small>`;
+  return `<ul class="nl">${l.map(s => `<li>${esc(s)}</li>`).join('')}</ul>`;
+}
 const plus = t => t.type === 'income' || t.type === 'tin' || t.type === 'withdraw';
 function monthIn(acc, mk) { let s = 0; for (const t of Object.values(S.tx[acc] || {})) if ((t.date || '').slice(0, 7) === mk && (t.type === 'income' || t.type === 'tin')) s += +t.amount || 0; return s; }
 const ruleAmt = (acc, r, mk) => r.pct ? Math.round(monthIn(acc, mk) * (+r.amount || 0)) / 100 : (+r.amount || 0);
@@ -195,7 +202,7 @@ function render() {
     const pl = plus(t), sv = t.type === 'saving' || t.type === 'withdraw';
     const title = t.type === 'expense' ? (t.cat || 'مصروف') : t.type === 'tin' ? 'تحويل من ' + (t.fromName || '') : t.type === 'tout' ? 'تحويل لـ' + (t.toName || '') : t.type === 'income' ? 'دخل' + (t.src ? ' · من ' + t.src : '') : TL[t.type];
     const canDel = S.admin || t.type !== 'tin';
-    h += `<li><span class="d ${sv ? 'sv' : pl ? 'in' : ''}"></span><div class="m"><b>${esc(title)}</b>${t.note ? `<small>${esc(t.note)}</small>` : ''}</div><span class="a ${pl ? 'in' : 'out'}">${pl ? '+' : '−'}${esc(fm(t.amount))}</span>${canDel ? `<button class="x" data-del="${esc(id)}" aria-label="مسح">×</button>` : ''}</li>`;
+    h += `<li><span class="d ${sv ? 'sv' : pl ? 'in' : ''}"></span><div class="m"><b>${esc(title)}</b>${noteHtml(t.note)}</div><span class="a ${pl ? 'in' : 'out'}">${pl ? '+' : '−'}${esc(fm(t.amount))}</span>${canDel ? `<button class="x" data-del="${esc(id)}" aria-label="مسح">×</button>` : ''}</li>`;
   }
   $('#tl').innerHTML = txs.length ? h + '</ul>' : '<div class="empty">مفيش حركات الشهر ده.</div>';
   const rules = Object.entries(S.rules[sel] || {});
@@ -229,8 +236,8 @@ function openTx(p = {}) {
   <div class="f" ${many ? '' : 'hidden'}><span id="accl">${t === 'transfer' ? 'إلى حساب' : 'الحساب'}</span>${radios('acc', accItems(), to)}</div>
   <div class="f g-cat"><span>البند</span><div id="cl">${radios('cat', cats(to).map(c => [c, c]), p.cat || '')}</div><input name="newcat" placeholder="أو اكتب بند جديد يتحفظ للحساب ده" style="margin-top:8px"></div>
   <div class="f g-src"><span>جاي منين</span><div id="srl">${radios('src', srcs(to).map(s => [s, s]), p.src || '')}</div><input name="newsrc" placeholder="أو اكتب مصدر جديد يتحفظ للحساب ده" style="margin-top:8px"></div>
-  <div class="row2"><div class="f"><label for="nn">ملاحظة</label><input id="nn" name="note" value="${esc(p.note || '')}"></div>
-  <div class="f"><label for="dd">التاريخ</label><input id="dd" type="date" name="date" value="${esc(p.date || today())}"></div></div>
+  <div class="f"><label for="nn">ملاحظات (كل سطر نقطة)</label><textarea id="nn" name="note" rows="3" placeholder="اكتب ملاحظة، وEnter لسطر جديد">${esc(p.note || '')}</textarea></div>
+  <div class="f"><label for="dd">التاريخ</label><input id="dd" type="date" name="date" value="${esc(p.date || today())}"></div>
   <div class="sv"><button class="btn">حفظ</button></div></form>`);
   const f = $('#txf');
   f.addEventListener('change', e => {
@@ -438,7 +445,7 @@ const shift = k => { let [y, m] = S.month.split('-').map(Number); m += k; if (m 
 $('#pm').onclick = () => shift(-1); $('#nm').onclick = () => shift(1);
 $('#ex').onclick = async () => {
   const rows = Object.values(S.tx[S.sel] || {}).filter(t => (t.date || '').slice(0, 7) === S.month).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-  const txt = ['كشف ' + aname(S.sel) + ' — ' + $('#ml').textContent, ...rows.map(t => [t.date, TL[t.type] || (t.type === 'tin' ? 'تحويل وارد' : 'تحويل صادر'), t.cat || t.src || '', (plus(t) ? '' : '-') + t.amount, t.note || ''].join('\t'))].join('\n');
+  const txt = ['كشف ' + aname(S.sel) + ' — ' + $('#ml').textContent, ...rows.map(t => [t.date, TL[t.type] || (t.type === 'tin' ? 'تحويل وارد' : 'تحويل صادر'), t.cat || t.src || '', (plus(t) ? '' : '-') + t.amount, noteLines(t.note).join(' • ')].join('\t'))].join('\n');
   try { await navigator.clipboard.writeText(txt); toast('اتنسخ الكشف'); } catch (e) { toast('ما قدرتش أنسخ'); }
 };
 let tmr;
