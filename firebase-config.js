@@ -10,7 +10,7 @@ export const firebaseConfig = {
 };
 
 // اسم المستخدم بتاع المدير (عبدالرحمن)، بحروف إنجليزي صغيرة
-export const ADMIN_USER = "";
+export const ADMIN_USER = "abdelrahman";
 
 // كل اسم مستخدم بيتحول جوه Firebase لـ: الاسم@الدومين ده (مش إيميل حقيقي ومش بيتبعتله حاجة)
 export const USER_DOMAIN = "money-care.app";
