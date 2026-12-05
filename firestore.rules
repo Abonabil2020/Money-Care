@@ -1,15 +1,15 @@
 rules_version = '2';
-// قبل ما تنشر القواعد دي: غيّر ADMIN@gmail.com تحت لإيميل جوجل بتاعك (بحروف صغيرة)
+// قبل ما تنشر القواعد دي: غيّر ADMIN_USERNAME تحت لاسم المستخدم بتاعك (نفس ADMIN_USER في firebase-config.js)
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null && request.auth.token.email is string;
     }
     function isAdmin() {
-      return signedIn() && request.auth.token.email == 'ADMIN@gmail.com';
+      return signedIn() && request.auth.token.email == 'ADMIN_USERNAME@money-care.app';
     }
-    // العضو: صاحب الإيميل المربوط بالحساب ده (زي جمانة أو سمية)
+    // العضو: صاحب اسم المستخدم المربوط بالحساب ده (زي جمانة أو سمية)
     function isMember(acc) {
       return signedIn() &&
         get(/databases/$(database)/documents/accounts/$(acc)).data.get('email', '') == request.auth.token.email;
@@ -19,7 +19,7 @@ service cloud.firestore {
       // المدير بيشوف كل الحسابات، والعضو بيشوف حسابه بس
       allow read: if isAdmin() || (signedIn() && resource.data.email == request.auth.token.email);
       allow create, delete: if isAdmin();
-      // العضو يقدر يعدّل بنوده ومصادر دخله بس، مش الاسم ولا الإيميل
+      // العضو يقدر يعدّل بنوده ومصادر دخله بس، مش الاسم ولا اسم المستخدم
       allow update: if isAdmin() ||
         (isMember(acc) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cats', 'srcs']));
 

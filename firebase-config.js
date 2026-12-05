@@ -9,5 +9,8 @@ export const firebaseConfig = {
   appId: ""
 };
 
-// إيميل جوجل بتاع المدير (عبدالرحمن). لازم يبقى نفس الإيميل المكتوب في firestore.rules
-export const ADMIN_EMAIL = "";
+// اسم المستخدم بتاع المدير (عبدالرحمن)، بحروف إنجليزي صغيرة
+export const ADMIN_USER = "";
+
+// كل اسم مستخدم بيتحول جوه Firebase لـ: الاسم@الدومين ده (مش إيميل حقيقي ومش بيتبعتله حاجة)
+export const USER_DOMAIN = "money-care.app";

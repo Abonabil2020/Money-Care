@@ -1,4 +1,4 @@
-import { firebaseConfig, ADMIN_EMAIL } from './firebase-config.js';
+import { firebaseConfig, ADMIN_USER, USER_DOMAIN } from './firebase-config.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const $ = s => document.querySelector(s);
@@ -13,7 +13,10 @@ const TL = { expense: 'مصروف', income: 'دخل', saving: 'تحويش', with
 
 const qs = new URLSearchParams(location.search);
 const DEMO = qs.has('demo') || !firebaseConfig.apiKey;
-const ADMIN = (DEMO ? 'admin@demo' : ADMIN_EMAIL).trim().toLowerCase();
+const DOMAIN = USER_DOMAIN || 'money-care.app';
+const toEmail = u => { u = String(u || '').trim().toLowerCase(); return u.includes('@') ? u : u + '@' + DOMAIN; };
+const uname = e => String(e || '').replace('@' + DOMAIN, '');
+const ADMIN = DEMO ? 'admin@demo' : (ADMIN_USER ? toEmail(ADMIN_USER) : '');
 
 /* ================= backends ================= */
 async function firebaseBackend() {
@@ -26,14 +29,9 @@ async function firebaseBackend() {
   try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
   catch (e) { db = F.getFirestore(app); }
   const map = s => Object.fromEntries(s.docs.map(d => [d.id, d.data()]));
-  A.getRedirectResult(auth).catch(e => showLoginError(e));
   return {
     onAuth: cb => A.onAuthStateChanged(auth, u => cb(u && { uid: u.uid, email: (u.email || '').toLowerCase(), name: u.displayName || '' })),
-    signIn: async () => {
-      const p = new A.GoogleAuthProvider();
-      try { await A.signInWithPopup(auth, p); }
-      catch (e) { if (/popup/.test(e.code || '')) await A.signInWithRedirect(auth, p); else throw e; }
-    },
+    signIn: (u, pw) => A.signInWithEmailAndPassword(auth, toEmail(u), pw),
     signOut: () => A.signOut(auth),
     watchAccounts: (admin, email, cb, err) => {
       const c = F.collection(db, 'accounts');
@@ -88,7 +86,10 @@ const cats = id => (S.accounts[id] && S.accounts[id].cats) || [];
 const srcs = id => (S.accounts[id] && S.accounts[id].srcs) || [];
 
 function show(v) { for (const id of ['v-wait', 'v-login', 'v-nolink', 'v-app']) $('#' + id).hidden = id !== v; }
-function showLoginError(e) { if (e && e.code) $('#lerr').textContent = 'ما قدرتش أدخلك (' + e.code + ')'; }
+function showLoginError(e) {
+  const c = (e && e.code) || '';
+  $('#lerr').textContent = /invalid-credential|wrong-password|user-not-found|invalid-email/.test(c) ? 'اسم المستخدم أو الباسورد غلط' : /too-many/.test(c) ? 'محاولات كتير، استنى شوية وجرب تاني' : 'ما قدرتش أدخلك (' + c + ')';
+}
 async function save(fn, ok) {
   try { await fn(); if (ok) toast(ok); }
   catch (e) { toast('ما اتحفظش: ' + (e.code || e.message || '')); }
@@ -165,12 +166,12 @@ async function runRules(acc) {
 function render() {
   if (!S.user) return;
   const list = accList();
-  if (!list.length && !S.admin) { if (S.ready) { $('#nle').textContent = S.user.email; show('v-nolink'); } return; }
+  if (!list.length && !S.admin) { if (S.ready) { $('#nle').textContent = uname(S.user.email); show('v-nolink'); } return; }
   show('v-app');
-  $('#who').textContent = S.user.email + (DEMO ? ' (تجربة)' : '');
+  $('#who').textContent = uname(S.user.email) + (DEMO ? ' (تجربة)' : '');
   $('#adm').hidden = !S.admin;
   $('#setup').hidden = !!list.length; $('#body').hidden = !list.length;
-  $('#ophint').textContent = S.admin ? 'الحسابات، ربط إيميل كل أخت بحسابها، والبنود ومصادر الدخل.' : 'البنود ومصادر الدخل بتوعك.';
+  $('#ophint').textContent = S.admin ? 'الحسابات، ربط اسم مستخدم كل أخت بحسابها، والبنود ومصادر الدخل.' : 'البنود ومصادر الدخل بتوعك.';
   if (DEMO) { const n = $('#nt'); n.hidden = false; n.textContent = 'وضع التجربة: البيانات على الجهاز ده بس. حط إعدادات Firebase في firebase-config.js عشان تشتغل بجد.'; }
   if (!S.accounts[S.sel]) S.sel = (list[0] || [''])[0];
   const [y, m] = S.month.split('-'); $('#ml').textContent = MON[+m - 1] + ' ' + y;
@@ -300,7 +301,7 @@ function openSettings() {
   open(`<h3>الإعدادات<button type="button" data-close aria-label="قفل">×</button></h3>
   ${mine.map(([id, a]) => `<div class="acard">
     ${S.admin ? `<div class="f"><label>اسم الحساب</label><input data-set="${esc(id)}|name" value="${esc(a.name)}"></div>
-    <div class="f"><label>إيميل جوجل للي هيسجل في الحساب ده (اختياري)</label><input data-set="${esc(id)}|email" type="email" dir="ltr" value="${esc(a.email || '')}" placeholder="name@gmail.com"></div>
+    <div class="f"><label>اسم المستخدم اللي هيدخل بيه الحساب ده (اختياري)</label><input data-set="${esc(id)}|email" dir="ltr" autocapitalize="none" value="${esc(uname(a.email))}" placeholder="jumana"></div>
     <div class="f"><label>تابع لـ</label><select data-set="${esc(id)}|parent"><option value="">مستقل</option>${accList().filter(([x]) => x !== id).map(([x, b]) => `<option value="${esc(x)}" ${a.parent === x ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>` : `<b>${esc(a.name)}</b>`}
     <div class="f"><span>بنود الصرف</span><div class="chips">${chipsOf(id, 'cats')}</div></div>
     <div class="f" style="margin:0"><span>مصادر الدخل</span><div class="chips">${chipsOf(id, 'srcs')}</div></div></div>`).join('')}
@@ -312,7 +313,7 @@ function openSettings() {
   });
   sh.querySelectorAll('[data-set]').forEach(i => i.onchange = () => {
     const [id, key] = i.dataset.set.split('|'), a = { ...S.accounts[id] };
-    let v = i.value.trim(); if (key === 'email') v = v.toLowerCase();
+    let v = i.value.trim(); if (key === 'email' && v) v = toEmail(v);
     if (key === 'name' && !v) return;
     if (v) a[key] = v; else delete a[key];
     save(() => B.set('accounts/' + id, a), 'اتحفظ');
@@ -394,7 +395,7 @@ function delTx(acc, id) {
 
 $('#ar').onclick = () => openRule();
 $('#op').onclick = openSettings;
-$('#gin').onclick = () => B.signIn().catch(showLoginError);
+$('#lf').onsubmit = e => { e.preventDefault(); const f = e.target; $('#lerr').textContent = ''; if (!f.u.value.trim() || !f.p.value) return; B.signIn(f.u.value, f.p.value).catch(showLoginError); };
 $('#so').onclick = $('#so2').onclick = () => B.signOut();
 $('#mk5').onclick = () => save(() => B.batch([
   { op: 'set', path: 'accounts/me', data: { name: 'أنا', order: 0 } },
@@ -429,7 +430,7 @@ try {
     unsubAcc = B.watchAccounts(S.admin, u.email, acc => {
       S.accounts = acc; if (first) { first = false; S.ready = true; }
       syncSubs(); render();
-    }, e => { S.ready = true; if (!S.admin) { $('#nle').textContent = u.email; show('v-nolink'); } else { show('v-app'); fail(e); } });
+    }, e => { S.ready = true; if (!S.admin) { $('#nle').textContent = uname(u.email); show('v-nolink'); } else { show('v-app'); fail(e); } });
   });
 } catch (e) {
   $('#waitmsg').textContent = 'ما قدرتش أشغّل التطبيق: ' + (e.message || e);
