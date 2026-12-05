@@ -10,9 +10,8 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;600;700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;--sea:#0a2540;--sky:#8fd3ff;--pink:#ff5c8a;
---bg:light-dark(#ffffff,#061829);--ink:light-dark(#0a2540,#e6f0fa);--mut:light-dark(#5b6b80,#93a6bd);
---card:light-dark(#f3f7fb,#0c2238);--line:light-dark(#dfe7f0,#1b3654);--in:light-dark(#0b7cc4,#8fd3ff);--out:light-dark(#d6265a,#ff7aa0);
---sel:light-dark(#0a2540,#8fd3ff);--selink:light-dark(#fff,#0a2540)}
+--bg:#ffffff;--ink:#0a2540;--mut:#5b6b80;--card:#f3f7fb;--line:#dfe7f0;--in:#0b7cc4;--out:#d6265a;--sel:#0a2540;--selink:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#061829;--ink:#e6f0fa;--mut:#93a6bd;--card:#0c2238;--line:#1b3654;--in:#8fd3ff;--out:#ff7aa0;--sel:#8fd3ff;--selink:#0a2540}}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans Arabic",Tahoma,sans-serif;overflow-x:clip}
 button,input,select{font:inherit;color:inherit}
@@ -171,7 +170,6 @@ details.danger summary{cursor:pointer;font-weight:600;color:var(--out);min-heigh
   <div id="body">
   <section class="band">
     <form class="smart" id="sf"><input id="si" autocomplete="off" placeholder="اكتب أو اتكلم: 150 أكل" aria-label="تسجيل سريع"><button class="btn">سجّل</button></form>
-    <p class="hint">اكتب المبلغ والبند (واسم الحساب لو عاوز) في جملة واحدة، أو دوس على المايك. هيظهرلك قبل ما يتسجل عشان تتأكد.</p>
     <div class="acts" id="acts"></div>
     <div class="quick" id="qk"></div>
   </section>
@@ -183,14 +181,12 @@ details.danger summary{cursor:pointer;font-weight:600;color:var(--out);min-heigh
 
   <section class="band">
     <h2>الثابت والتحويش <button id="ar">+ بند ثابت</button></h2>
-    <p class="hint" style="margin:-6px 2px 12px">كل حاجة هنا اختيارية. البند الشغال بيتخصم لوحده في ميعاده، و"يدوي" مش بيتخصم غير لما تدوس "اخصم دلوقتي".</p>
     <div id="rl"></div>
   </section>
   </div>
 
   <section class="band">
     <h2>الإعدادات <button id="op">فتح</button></h2>
-    <p class="hint" style="margin-top:-6px" id="ophint"></p>
   </section>
 </main>
 

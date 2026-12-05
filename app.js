@@ -193,7 +193,6 @@ function render() {
   $('#who').textContent = uname(S.user.email) + (DEMO ? ' (تجربة)' : '');
   $('#adm').hidden = !S.admin;
   $('#setup').hidden = !!list.length; $('#body').hidden = !list.length;
-  $('#ophint').textContent = S.admin ? 'الحسابات، ربط اسم مستخدم كل أخت بحسابها، والبنود ومصادر الدخل.' : 'البنود ومصادر الدخل بتوعك.';
   if (DEMO) { const n = $('#nt'); n.hidden = false; n.textContent = 'وضع التجربة: البيانات على الجهاز ده بس. حط إعدادات Firebase في firebase-config.js عشان تشتغل بجد.'; }
   if (!S.accounts[S.sel]) S.sel = (list[0] || [''])[0];
   const [y, m] = S.month.split('-'); $('#ml').textContent = MON[+m - 1] + ' ' + y;
@@ -325,7 +324,6 @@ function openSettings() {
     return `<button type="button" class="arow" data-open="${esc(id)}"><span class="an">${a.parent ? '↳ ' : ''}${esc(a.name)}</span><small>${esc(who)} · ${esc(par)}</small><i>تعديل ‹</i></button>`;
   }).join('');
   open(`<h3>الإعدادات<button type="button" data-close aria-label="قفل">×</button></h3>
-  <p class="hint" style="margin:-4px 0 12px">دوس على أي حساب عشان تغيّر اسمه، أو مين بيدخله، أو بنوده.</p>
   <div class="alist">${rows || '<div class="empty">مفيش حسابات لسه</div>'}</div>
   <form id="af" class="sec"><b>إضافة حساب جديد</b><div class="smart" style="margin-top:8px"><input name="n" placeholder="اكتب اسم الحساب" aria-label="اسم الحساب الجديد"><button class="btn ghost">إضافة</button></div></form>
   <details class="danger"><summary>الحسابات متلخبطة؟ ابدأ من الأول</summary>
@@ -353,13 +351,13 @@ function openAccount(id, solo) {
     : `<h3><button type="button" class="back" id="back">› رجوع</button><span>${esc(a.name)}</span><button type="button" data-close aria-label="قفل">×</button></h3>`;
   open(`${head}<form id="accf">
   ${S.admin ? `
-  <div class="sec"><b>١. اسم الحساب</b><p class="hint">الاسم اللي بيظهر فوق في صف الحسابات.</p><input name="accname" value="${esc(a.name)}" aria-label="اسم الحساب"></div>
-  <div class="sec"><b>٢. مين غيرك هيسجل في الحساب ده من موبايله؟</b><p class="hint">اكتب اسم المستخدم اللي عملته له في Firebase ودوس إضافة. ممكن تضيف أكتر من حد. لو إنت بس اللي هتسجل فيه، سيبها فاضية.</p><div class="chips" id="em"></div>
+  <div class="sec"><b>١. اسم الحساب</b><input name="accname" value="${esc(a.name)}" aria-label="اسم الحساب"></div>
+  <div class="sec"><b>٢. مين غيرك هيسجل في الحساب ده من موبايله؟</b><div class="chips" id="em"></div>
     <div class="smart" style="margin-top:8px"><input id="nu" dir="ltr" autocapitalize="none" spellcheck="false" placeholder="اسم المستخدم" aria-label="اسم المستخدم"><button type="button" class="btn ghost" id="nub">إضافة</button></div></div>
-  <div class="sec"><b>٣. فلوس الحساب ده بتيجي من حساب تاني؟</b><p class="hint">لو اخترت حساب هنا، هتقدر تحوّل فلوس منه للحساب ده، واللي بيسجلوا في الحساب اللي اخترته هيقدروا يسجلوا هنا كمان.</p>${radios('parent', [['', 'لأ، حساب مستقل'], ...others.map(([x, b]) => [x, 'أيوه، من ' + b.name])], a.parent || '')}</div>` : `<p class="hint" style="margin-top:-6px">${esc(a.name)}</p>`}
-  <div class="sec"><b>${n('٤')}بنود الصرف</b><p class="hint">الاختيارات اللي بتظهر لما تسجل مصروف على الحساب ده. علامة × بتمسح البند.</p><div class="chips" id="ec"></div>
+  <div class="sec"><b>٣. فلوس الحساب ده بتيجي من حساب تاني؟</b>${radios('parent', [['', 'لأ، حساب مستقل'], ...others.map(([x, b]) => [x, 'أيوه، من ' + b.name])], a.parent || '')}</div>` : `<p class="hint" style="margin-top:-6px">${esc(a.name)}</p>`}
+  <div class="sec"><b>${n('٤')}بنود الصرف</b><div class="chips" id="ec"></div>
     <div class="smart" style="margin-top:8px"><input id="nc" placeholder="بند جديد، مثلاً: أكل" aria-label="بند جديد"><button type="button" class="btn ghost" id="ncb">إضافة</button></div></div>
-  <div class="sec"><b>${n('٥')}مصادر الدخل</b><p class="hint">الاختيارات اللي بتظهر لما تسجل دخل، زي "مرتب" أو "والدي".</p><div class="chips" id="es"></div>
+  <div class="sec"><b>${n('٥')}مصادر الدخل</b><div class="chips" id="es"></div>
     <div class="smart" style="margin-top:8px"><input id="ns" placeholder="مصدر جديد" aria-label="مصدر دخل جديد"><button type="button" class="btn ghost" id="nsb">إضافة</button></div></div>
   <div class="sv"><button class="btn">حفظ</button></div>
   ${S.admin ? `<button type="button" class="btn red" style="width:100%;margin-top:18px;height:44px" id="delacc">مسح الحساب ده</button>` : ''}
