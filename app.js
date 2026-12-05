@@ -145,6 +145,54 @@ function stats(acc) {
   }
   return r;
 }
+/* ---------- analytics ---------- */
+const addM = (mk, k) => { let [y, m] = mk.split('-').map(Number); m += k; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + '-' + pad(m); };
+const mlabel = mk => MON[+mk.slice(5) - 1];
+function mstats(acc, mk) {
+  const r = { m: mk, in: 0, out: 0, tout: 0, cats: {} };
+  for (const t of Object.values(S.tx[acc] || {})) {
+    if ((t.date || '').slice(0, 7) !== mk) continue;
+    const a = +t.amount || 0;
+    if (t.type === 'income' || t.type === 'tin') r.in += a;
+    else if (t.type === 'expense') { r.out += a; const c = t.cat || 'بدون بند'; r.cats[c] = (r.cats[c] || 0) + a; }
+    else if (t.type === 'tout') r.tout += a;
+  }
+  r.net = r.in - r.out - r.tout;
+  return r;
+}
+function renderAnalytics(acc) {
+  const ms = [...Array(6)].map((_, i) => mstats(acc, addM(S.month, i - 5)));
+  const cur = ms[5], prev = ms[4];
+  if (!ms.some(x => x.in || x.out || x.tout)) { $('#an').innerHTML = '<div class="empty">لسه مفيش حركات كفاية للمقارنة.</div>'; return; }
+  const pct = (a, b) => b ? Math.round((a - b) / b * 100) : null;
+  const arrow = (v, goodWhenDown = true) => v === null ? '—' : v === 0 ? 'زي ما هو' : `<span class="${(v > 0) === goodWhenDown ? 'up' : 'down'}">${v > 0 ? '▲' : '▼'} ${Math.abs(v)}%</span>`;
+  const tiles = [];
+  tiles.push(`<div class="tile"><small>الصرف مقارنة بـ${esc(mlabel(prev.m))}</small><b>${arrow(pct(cur.out, prev.out))}</b><span>${fm(cur.out)} قصاد ${fm(prev.out)}</span></div>`);
+  const back = ms.slice(2, 5).filter(x => x.in || x.out || x.tout);
+  if (back.length) {
+    const avg = back.reduce((s, x) => s + x.out, 0) / back.length, diff = cur.out - avg;
+    tiles.push(`<div class="tile"><small>متوسط الصرف آخر ${back.length === 1 ? 'شهر' : back.length + ' شهور'}</small><b>${fm(avg)}</b><span>${diff > 0 ? 'الشهر ده أعلى بـ ' + fm(diff) : diff < 0 ? 'الشهر ده أقل بـ ' + fm(-diff) : 'الشهر ده زيه'}</span></div>`);
+  }
+  if (cur.in) tiles.push(`<div class="tile"><small>فضل من دخل الشهر</small><b class="${cur.net < 0 ? 'up' : 'down'}">${Math.round(cur.net / cur.in * 100)}%</b><span>${fm(cur.net)} من ${fm(cur.in)}</span></div>`);
+  const now = new Date();
+  if (S.month === today().slice(0, 7) && cur.out && now.getDate() >= 10) {
+    const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), proj = cur.out / now.getDate() * days;
+    tiles.push(`<div class="tile"><small>لو كملت بنفس المعدل</small><b>${fm(Math.round(proj))}</b><span>صرف متوقع لآخر ${esc(mlabel(cur.m))}</span></div>`);
+  }
+  const names = [...new Set([...Object.keys(cur.cats), ...Object.keys(prev.cats)])];
+  const rise = names.map(k => [k, (cur.cats[k] || 0) - (prev.cats[k] || 0)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1])[0];
+  if (rise) tiles.push(`<div class="tile"><small>أكتر بند زاد</small><b>${esc(rise[0])}</b><span>+${fm(rise[1])} عن ${esc(mlabel(prev.m))}</span></div>`);
+  const mx = Math.max(1, ...ms.map(x => Math.max(x.in, x.out + x.tout)));
+  const rows = ms.map(x => `<div class="mrow ${x === cur ? 'cur' : ''}"><span class="ml">${esc(mlabel(x.m))}</span><div class="bars"><i class="bi" style="width:${x.in / mx * 100}%" title="دخل ${fm(x.in)}"></i><i class="bo" style="width:${(x.out + x.tout) / mx * 100}%" title="صرف ${fm(x.out + x.tout)}"></i></div><span class="net ${x.net < 0 ? 'up' : ''}">${x.net > 0 ? '+' : x.net < 0 ? '−' : ''}${fm(Math.abs(x.net))}</span></div>`).join('');
+  const cmp = names.sort((a, b) => (cur.cats[b] || 0) - (cur.cats[a] || 0)).map(k => {
+    const c = cur.cats[k] || 0, p = prev.cats[k] || 0, d = c - p;
+    return `<tr><td>${esc(k)}</td><td class="n">${fm(c)}</td><td class="n">${fm(p)}</td><td class="n ${d > 0 ? 'up' : d < 0 ? 'down' : ''}">${d > 0 ? '▲ ' : d < 0 ? '▼ ' : ''}${fm(Math.abs(d))}</td></tr>`;
+  }).join('');
+  $('#an').innerHTML = `<div class="tiles">${tiles.join('')}</div>
+    <div class="legend"><span><i class="bi"></i>دخل</span><span><i class="bo"></i>صرف وتحويلات</span><span>والرقم: اللي فضل</span></div>${rows}
+    ${cmp ? `<table class="cmp"><thead><tr><th>البند</th><th class="n">${esc(mlabel(cur.m))}</th><th class="n">${esc(mlabel(prev.m))}</th><th class="n">الفرق</th></tr></thead><tbody>${cmp}</tbody></table>` : ''}`;
+}
+
 const noteLines = n => String(n || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 function noteHtml(n) {
   const l = noteLines(n);
@@ -219,6 +267,7 @@ function render() {
     h += `<li><span class="d ${sv ? 'sv' : pl ? 'in' : ''}"></span><div class="m"><b>${esc(title)}</b>${noteHtml(t.note)}</div><span class="a ${pl ? 'in' : 'out'}">${pl ? '+' : '−'}${esc(fm(t.amount))}</span>${canDel ? `<button class="x" data-del="${esc(id)}" aria-label="مسح">×</button>` : ''}</li>`;
   }
   $('#tl').innerHTML = txs.length ? h + '</ul>' : '<div class="empty">مفيش حركات الشهر ده.</div>';
+  renderAnalytics(sel);
   const rules = Object.entries(S.rules[sel] || {});
   $('#rl').innerHTML = rules.length ? rules.map(([id, r]) => {
     const when = r.every === 'monthly' ? 'شهري يوم ' + (r.day || 1) : r.every === 'weekly' ? 'أسبوعي يوم ' + DAYS[+r.day || 0] : 'يدوي';
