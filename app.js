@@ -252,7 +252,7 @@ function render() {
   const sel = S.sel, c = stats(sel), past = S.month < today().slice(0, 7), pd = past ? 0 : pending(sel);
   $('#hl').textContent = (past ? 'الرصيد آخر ' + MON[+m - 1] : 'الصافي المتاح') + ' · ' + aname(sel) + (pd ? ' (بعد الثابت اللي لسه هيتخصم)' : '');
   $('#hb').innerHTML = esc(fm(c.bal - pd)) + '<span>ج.م</span>';
-  $('#st').innerHTML = `<div class="s"><small>دخل الشهر</small><b>${fm(c.in)}</b></div><div class="p"><small>صرف الشهر</small><b>${fm(c.out)}</b></div><div><small>المحوّش</small><b>${fm(c.sav)}</b></div><div><small>${pd ? 'ثابت هيتخصم' : c.tout ? 'اتحوّل لحسابات تانية' : 'الرصيد الفعلي'}</small><b>${fm(pd || c.tout || c.bal)}</b></div>`;
+  $('#st').innerHTML = `<div class="s"><small>دخل الشهر</small><b>${fm(c.in)}</b></div><div class="p"><small>صرف الشهر</small><b>${fm(c.out)}</b></div><div><small>المحوّش</small><b>${fm(c.sav)}</b></div><div><small>${pd ? 'ثابت هيتخصم' : 'فضل من دخل الشهر'}</small><b>${fm(pd || c.in - c.out - c.tout)}</b></div>`;
   const ae = document.activeElement, typing = ae && ae.closest && ae.closest('#acf'), draft = typing ? ae.value : '';
   $('#qk').innerHTML = cats(sel).map(k => `<button class="qc" data-cat="${esc(k)}">${esc(k)}</button>`).join('') + `<form class="addc" id="acf"><input name="c" placeholder="+ بند جديد لـ${esc(aname(sel))}" aria-label="بند جديد"><button class="qc">إضافة</button></form>`;
   if (typing) { const i = $('#acf').c; i.value = draft; i.focus(); }
