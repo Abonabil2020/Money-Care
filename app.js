@@ -134,7 +134,8 @@ function syncSubs() {
 function stats(acc) {
   const r = { bal: 0, sav: 0, in: 0, out: 0, tout: 0, cats: {} };
   for (const t of Object.values(S.tx[acc] || {})) {
-    const a = +t.amount || 0, m = (t.date || '').slice(0, 7) === S.month;
+    const mk = (t.date || '').slice(0, 7), a = +t.amount || 0, m = mk === S.month;
+    if (mk > S.month) continue; // الرصيد لحد آخر الشهر المختار
     switch (t.type) {
       case 'income': case 'tin': r.bal += a; if (m) r.in += a; break;
       case 'expense': r.bal -= a; if (m) { r.out += a; const c = t.cat || 'بدون بند'; r.cats[c] = (r.cats[c] || 0) + a; } break;
@@ -248,8 +249,8 @@ function render() {
   $('#accs').innerHTML = list.map(([id, a]) => `<button data-acc="${esc(id)}" class="${id === S.sel ? 'on' : ''} ${a.parent ? 'sub' : ''}">${esc(a.name)}<small>${fm(stats(id).bal)} ج</small></button>`).join('');
   $('#acts').innerHTML = `<button data-t="expense"><i>−</i>مصروف</button><button data-t="income"><i>+</i>دخل</button>${S.admin && list.length > 1 ? '<button data-t="transfer"><i>⇄</i>تحويل</button>' : ''}<button data-t="saving"><i>◎</i>تحويش</button>`;
   if (!list.length) return;
-  const sel = S.sel, c = stats(sel), pd = pending(sel);
-  $('#hl').textContent = 'الصافي المتاح · ' + aname(sel) + (pd ? ' (بعد الثابت اللي لسه هيتخصم)' : '');
+  const sel = S.sel, c = stats(sel), past = S.month < today().slice(0, 7), pd = past ? 0 : pending(sel);
+  $('#hl').textContent = (past ? 'الرصيد آخر ' + MON[+m - 1] : 'الصافي المتاح') + ' · ' + aname(sel) + (pd ? ' (بعد الثابت اللي لسه هيتخصم)' : '');
   $('#hb').innerHTML = esc(fm(c.bal - pd)) + '<span>ج.م</span>';
   $('#st').innerHTML = `<div class="s"><small>دخل الشهر</small><b>${fm(c.in)}</b></div><div class="p"><small>صرف الشهر</small><b>${fm(c.out)}</b></div><div><small>المحوّش</small><b>${fm(c.sav)}</b></div><div><small>${pd ? 'ثابت هيتخصم' : c.tout ? 'اتحوّل لحسابات تانية' : 'الرصيد الفعلي'}</small><b>${fm(pd || c.tout || c.bal)}</b></div>`;
   const ae = document.activeElement, typing = ae && ae.closest && ae.closest('#acf'), draft = typing ? ae.value : '';
