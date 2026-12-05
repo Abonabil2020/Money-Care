@@ -303,47 +303,88 @@ function openRule(id) {
 }
 
 function openSettings() {
-  const chipsOf = (id, key) => (S.accounts[id][key] || []).map((c, i) => `<span class="chip"><span>${esc(c)}<button data-rm="${esc(id)}|${key}|${i}" aria-label="مسح">×</button></span></span>`).join('') || '<small style="color:var(--mut)">لسه مفيش</small>';
-  const mine = S.admin ? accList() : accList().filter(([id]) => id === S.sel);
+  if (!S.admin) return openAccount(S.sel, true);
+  const rows = accList().map(([id, a]) => {
+    const who = a.email ? 'بيدخله: ' + uname(a.email) : 'إنت بس اللي بتسجل فيه';
+    const par = a.parent ? 'فلوسه من: ' + aname(a.parent) : 'حساب مستقل';
+    return `<button type="button" class="arow" data-open="${esc(id)}"><span class="an">${a.parent ? '↳ ' : ''}${esc(a.name)}</span><small>${esc(who)} · ${esc(par)}</small><i>تعديل ‹</i></button>`;
+  }).join('');
   open(`<h3>الإعدادات<button type="button" data-close aria-label="قفل">×</button></h3>
-  ${S.admin ? `<div class="acard" style="border-color:var(--pink)"><b>الحسابات متلخبطة؟</b><p class="hint" style="margin:4px 0 10px">الزرار ده بيمسح كل الحسابات وكل الحركات، ويعمل الخمسة من جديد مظبوطين: عبدالرحمن، والدتي، والدي، وتحت والدي جمانة (jumana) وسمية (sumaya).</p><button class="btn red" style="width:100%" id="rst">ابدأ من الأول بالخمس حسابات</button></div>` : ''}
-  ${mine.map(([id, a]) => `<div class="acard">
-    ${S.admin ? `<div class="f"><label>اسم الحساب</label><input data-set="${esc(id)}|name" value="${esc(a.name)}"></div>
-    <div class="f"><label>اسم المستخدم اللي هيدخل بيه الحساب ده (اختياري)</label><input data-set="${esc(id)}|email" dir="ltr" autocapitalize="none" value="${esc(uname(a.email))}" placeholder="jumana"></div>
-    <div class="f"><label>تابع لـ</label><select data-set="${esc(id)}|parent"><option value="">مستقل</option>${accList().filter(([x]) => x !== id).map(([x, b]) => `<option value="${esc(x)}" ${a.parent === x ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>` : `<b>${esc(a.name)}</b>`}
-    <div class="f"><span>بنود الصرف</span><div class="chips">${chipsOf(id, 'cats')}</div></div>
-    <div class="f" style="margin:0"><span>مصادر الدخل</span><div class="chips">${chipsOf(id, 'srcs')}</div></div>
-    ${S.admin ? `<button class="btn red" style="width:100%;margin-top:12px;height:44px" data-delacc="${esc(id)}">مسح حساب ${esc(a.name)}</button>` : ''}</div>`).join('')}
-  ${S.admin ? `<form id="af" class="acard"><div class="f"><label for="an">حساب جديد</label><input id="an" name="n" placeholder="الاسم"></div><button class="btn ghost" style="width:100%">إضافة حساب</button></form>` : ''}`);
-  sh.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
-    const [id, key, i] = b.dataset.rm.split('|'), a = S.accounts[id], l = [...(a[key] || [])];
-    l.splice(+i, 1);
-    save(() => B.set('accounts/' + id, { ...a, [key]: l })).then(openSettings);
-  });
-  sh.querySelectorAll('[data-set]').forEach(i => i.onchange = () => {
-    const [id, key] = i.dataset.set.split('|'), a = { ...S.accounts[id] };
-    let v = i.value.trim(); if (key === 'email' && v) v = toEmail(v);
-    if (key === 'name' && !v) return;
-    if (v) a[key] = v; else delete a[key];
-    save(() => B.set('accounts/' + id, a), 'اتحفظ');
-  });
+  <p class="hint" style="margin:-4px 0 12px">دوس على أي حساب عشان تغيّر اسمه، أو مين بيدخله، أو بنوده.</p>
+  <div class="alist">${rows || '<div class="empty">مفيش حسابات لسه</div>'}</div>
+  <form id="af" class="sec"><b>إضافة حساب جديد</b><div class="smart" style="margin-top:8px"><input name="n" placeholder="اكتب اسم الحساب" aria-label="اسم الحساب الجديد"><button class="btn ghost">إضافة</button></div></form>
+  <details class="danger"><summary>الحسابات متلخبطة؟ ابدأ من الأول</summary>
+    <p class="hint">الزرار ده بيمسح كل الحسابات وكل الحركات، ويعمل الخمسة من جديد مظبوطين: عبدالرحمن، والدتي، والدي، وتحت والدي جمانة (jumana) وسمية (sumaya).</p>
+    <button type="button" class="btn red" style="width:100%" id="rst">ابدأ من الأول بالخمس حسابات</button></details>`);
+  sh.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openAccount(b.dataset.open));
   const rst = $('#rst');
-  if (rst) rst.onclick = () => { if (rst.dataset.sure !== '1') { rst.dataset.sure = '1'; rst.textContent = 'متأكد؟ كل الحركات هتتمسح. دوس تاني'; return; } resetAll(); };
-  sh.querySelectorAll('[data-delacc]').forEach(b => b.onclick = () => {
-    const id = b.dataset.delacc, a = S.accounts[id], n = Object.keys(S.tx[id] || {}).length, kids = accList().filter(([, x]) => x.parent === id);
-    if (b.dataset.sure !== '1') {
-      b.dataset.sure = '1';
-      b.textContent = 'متأكد؟ دوس تاني للمسح' + (n ? ` (هيتمسح معاه ${n} حركة)` : '');
-      return;
+  rst.onclick = () => { if (rst.dataset.sure !== '1') { rst.dataset.sure = '1'; rst.textContent = 'متأكد؟ كل الحركات هتتمسح. دوس تاني'; return; } resetAll(); };
+  const af = $('#af');
+  af.onsubmit = e => {
+    e.preventDefault(); const n = af.n.value.trim(); if (!n) return;
+    const id = B.newId();
+    save(() => B.set('accounts/' + id, { name: n, order: accList().length }), 'اتعمل حساب ' + n).then(() => openAccount(id));
+  };
+}
+
+function openAccount(id, solo) {
+  const a = S.accounts[id];
+  if (!a) return solo ? close() : openSettings();
+  const draft = { cats: [...cats(id)], srcs: [...srcs(id)] };
+  const others = accList().filter(([x, b]) => x !== id && b.parent !== id);
+  const n = k => S.admin ? k + '. ' : '';
+  const head = solo
+    ? `<h3>إعدادات حسابي<button type="button" data-close aria-label="قفل">×</button></h3>`
+    : `<h3><button type="button" class="back" id="back">› رجوع</button><span>${esc(a.name)}</span><button type="button" data-close aria-label="قفل">×</button></h3>`;
+  open(`${head}<form id="accf">
+  ${S.admin ? `
+  <div class="sec"><b>١. اسم الحساب</b><p class="hint">الاسم اللي بيظهر فوق في صف الحسابات.</p><input name="accname" value="${esc(a.name)}" aria-label="اسم الحساب"></div>
+  <div class="sec"><b>٢. حد تاني هيدخل الحساب ده من موبايله؟</b><p class="hint">لو حد زي جمانة هتسجل مصاريفها بنفسها، اكتب اسم المستخدم اللي عملتهولها في Firebase (من غير @money-care.app). لو إنت بس اللي هتسجل فيه، سيبها فاضية.</p><input name="user" dir="ltr" autocapitalize="none" spellcheck="false" value="${esc(uname(a.email))}" placeholder="مثلاً: jumana" aria-label="اسم المستخدم"></div>
+  <div class="sec"><b>٣. فلوس الحساب ده بتيجي من حساب تاني؟</b><p class="hint">زي جمانة وسمية: فلوسهم بتيجي من والدي. ده اللي بيخليك تحوّل ليهم من حساب والدي.</p>${radios('parent', [['', 'لأ، حساب مستقل'], ...others.map(([x, b]) => [x, 'أيوه، من ' + b.name])], a.parent || '')}</div>` : `<p class="hint" style="margin-top:-6px">${esc(a.name)}</p>`}
+  <div class="sec"><b>${n('٤')}بنود الصرف</b><p class="hint">الاختيارات اللي بتظهر لما تسجل مصروف على الحساب ده. علامة × بتمسح البند.</p><div class="chips" id="ec"></div>
+    <div class="smart" style="margin-top:8px"><input id="nc" placeholder="بند جديد، مثلاً: أكل" aria-label="بند جديد"><button type="button" class="btn ghost" id="ncb">إضافة</button></div></div>
+  <div class="sec"><b>${n('٥')}مصادر الدخل</b><p class="hint">الاختيارات اللي بتظهر لما تسجل دخل، زي "مرتب" أو "والدي".</p><div class="chips" id="es"></div>
+    <div class="smart" style="margin-top:8px"><input id="ns" placeholder="مصدر جديد" aria-label="مصدر دخل جديد"><button type="button" class="btn ghost" id="nsb">إضافة</button></div></div>
+  <div class="sv"><button class="btn">حفظ</button></div>
+  ${S.admin ? `<button type="button" class="btn red" style="width:100%;margin-top:18px;height:44px" id="delacc">مسح الحساب ده</button>` : ''}
+  </form>`);
+  const draw = () => {
+    for (const [key, el] of [['cats', '#ec'], ['srcs', '#es']])
+      $(el).innerHTML = draft[key].map((c, i) => `<span class="chip"><span>${esc(c)}<button type="button" data-x="${key}|${i}" aria-label="مسح ${esc(c)}">×</button></span></span>`).join('') || '<small style="color:var(--mut)">لسه مفيش</small>';
+    sh.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { const [k, i] = b.dataset.x.split('|'); draft[k].splice(+i, 1); draw(); });
+  };
+  const adder = (inp, btn, key) => {
+    const go = () => { const v = $(inp).value.trim(); if (v && !draft[key].includes(v)) draft[key].push(v); $(inp).value = ''; draw(); $(inp).focus(); };
+    $(btn).onclick = go;
+    $(inp).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  };
+  adder('#nc', '#ncb', 'cats'); adder('#ns', '#nsb', 'srcs'); draw();
+  const back = $('#back'); if (back) back.onclick = openSettings;
+  const f = $('#accf');
+  f.onsubmit = e => {
+    e.preventDefault();
+    for (const [inp, key] of [['#nc', 'cats'], ['#ns', 'srcs']]) { const v = $(inp).value.trim(); if (v && !draft[key].includes(v)) draft[key].push(v); }
+    const d = { ...a, cats: draft.cats, srcs: draft.srcs };
+    if (S.admin) {
+      const nm = f.accname.value.trim(); if (!nm) return toast('اكتب اسم الحساب');
+      d.name = nm;
+      const u = f.user.value.trim(); if (u) d.email = toEmail(u); else delete d.email;
+      const pr = new FormData(f).get('parent'); if (pr) d.parent = pr; else delete d.parent;
     }
+    S.accounts[id] = d; render();
+    save(() => B.set('accounts/' + id, d), 'اتحفظ');
+    if (solo) close(); else openSettings();
+  };
+  const del = $('#delacc');
+  if (del) del.onclick = () => {
+    const nTx = Object.keys(S.tx[id] || {}).length, kids = accList().filter(([, x]) => x.parent === id);
+    if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = 'متأكد؟ دوس تاني للمسح' + (nTx ? ` (هيتمسح معاه ${nTx} حركة)` : ''); return; }
     const ops = [{ op: 'del', path: 'accounts/' + id }];
     for (const t of Object.keys(S.tx[id] || {})) ops.push({ op: 'del', path: P(id, 'tx', t) });
     for (const r of Object.keys(S.rules[id] || {})) ops.push({ op: 'del', path: P(id, 'rules', r) });
     for (const [k, x] of kids) { const c = { ...x }; delete c.parent; ops.push({ op: 'set', path: 'accounts/' + k, data: c }); }
     save(() => B.batch(ops.slice(0, 450)), 'اتمسح حساب ' + a.name).then(openSettings);
-  });
-  const af = $('#af');
-  if (af) af.onsubmit = e => { e.preventDefault(); const n = af.n.value.trim(); if (!n) return; save(() => B.set('accounts/' + B.newId(), { name: n, order: accList().length })).then(openSettings); };
+  };
 }
 
 /* ================= text / voice parsing ================= */
