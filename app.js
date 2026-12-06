@@ -393,25 +393,42 @@ async function openDetail(acc, id) {
   });
 }
 
+function editTx(acc, id) {
+  const t = S.tx[acc] && S.tx[acc][id]; if (!t) return;
+  if (!S.admin && t.type === 'tin') return openDetail(acc, id);
+  const tr = t.type === 'tout' || t.type === 'tin', out = t.type === 'tout' ? t : tr && S.tx[t.from] ? S.tx[t.from][id] || {} : t;
+  openTx({ edit: { acc, id }, type: tr ? 'transfer' : t.type, amount: String(t.amount), acc: t.type === 'tout' ? t.to : acc, from: t.type === 'tout' ? acc : t.type === 'tin' ? t.from : '', cat: t.cat || '', src: t.src || '', note: t.note || '', date: t.date, fund: out.fund || '' });
+}
+
 function openTx(p = {}) {
+  const E = p.edit && S.tx[p.edit.acc] && S.tx[p.edit.acc][p.edit.id] ? p.edit : null;
+  const ot = E ? S.tx[E.acc][E.id] : null, oldAccs = E ? sides(E.acc, E.id) : [];
   let t = p.type || 'expense';
   if (t === 'transfer' && !S.admin) t = 'expense';
   const to = S.accounts[p.acc] ? p.acc : S.sel;
   const from = p.from || (S.accounts[to] && S.accounts[to].parent) || '';
   const types = Object.entries(TL).filter(([k]) => k !== 'transfer' || (S.admin && accList().length > 1));
-  const many = accList().length > 1;
-  open(`<form id="txf" data-t="${t}"><h3>تسجيل حركة<button type="button" data-close aria-label="قفل">×</button></h3>
+  const many = accList().length > 1 && !(ot && ot.auto);
+  const withCur = (l, c) => (c && !l.includes(c) ? [c, ...l] : l).map(x => [x, x]);
+  let spent = '';
+  if (ot && isIn(ot)) {
+    const used = Object.entries(S.tx[E.acc] || {}).filter(([, x]) => x.fund === E.id && OUTS.includes(x.type)).sort((a, b) => (a[1].date || '').localeCompare(b[1].date || '')), u = used.reduce((s, [, x]) => s + (+x.amount || 0), 0);
+    spent = `<details class="spent"><summary>اتصرف منه ${fm(u)} · فاضل ${fm(ot.amount - u)}</summary>${used.length ? `<ul class="tx">${used.map(([, x]) => `<li><div class="m"><b>${esc(txTitle(x))}</b><small>${esc(dlabel(x.date))}</small></div><span class="a out">−${esc(fm(x.amount))}</span></li>`).join('')}</ul>` : '<small style="color:var(--mut)">لسه مفيش مصروفات متربطة بالدخل ده</small>'}</details>`;
+  }
+  open(`<form id="txf" data-t="${t}"><h3>${E ? 'تعديل حركة' : 'تسجيل حركة'}<button type="button" data-close aria-label="قفل">×</button></h3>
+  ${spent}
   <div class="f">${radios('type', types, t)}</div>
   <div class="f"><input class="amt" name="amount" inputmode="decimal" placeholder="المبلغ" value="${p.amount ? esc(p.amount) : ''}" aria-label="المبلغ"></div>
   <div class="f g-from"><span>من حساب</span>${radios('from', accItems(), from)}</div>
   <div class="f" ${many ? '' : 'hidden'}><span id="accl">${t === 'transfer' ? 'إلى حساب' : 'الحساب'}</span>${radios('acc', accItems(), to)}</div>
   <div class="f g-fund"><span>خارج من أنهي دخل؟</span><div id="fl"></div></div>
-  <div class="f g-cat"><span>البند</span><div id="cl">${radios('cat', cats(to).map(c => [c, c]), p.cat || '')}</div><input name="newcat" placeholder="أو اكتب بند جديد يتحفظ للحساب ده" style="margin-top:8px"></div>
-  <div class="f g-src"><span>جاي منين</span><div id="srl">${radios('src', srcs(to).map(s => [s, s]), p.src || '')}</div><input name="newsrc" placeholder="أو اكتب مصدر جديد يتحفظ للحساب ده" style="margin-top:8px"></div>
+  <div class="f g-cat"><span>البند</span><div id="cl">${radios('cat', withCur(cats(to), p.cat), p.cat || '')}</div><input name="newcat" placeholder="أو اكتب بند جديد يتحفظ للحساب ده" style="margin-top:8px"></div>
+  <div class="f g-src"><span>جاي منين</span><div id="srl">${radios('src', withCur(srcs(to), p.src), p.src || '')}</div><input name="newsrc" placeholder="أو اكتب مصدر جديد يتحفظ للحساب ده" style="margin-top:8px"></div>
   <div class="f"><label for="nn">ملاحظات (كل سطر نقطة)</label><textarea id="nn" name="note" rows="3" placeholder="اكتب ملاحظة، وEnter لسطر جديد">${esc(p.note || '')}</textarea></div>
   <div class="f"><label for="dd">التاريخ</label><input id="dd" type="date" name="date" value="${esc(p.date || today())}"></div>
-  <div class="f"><span>إيصال أو صورة (لو حابب)</span><div class="thumbs" id="atl"></div>${ATT}</div>
-  <div class="sv"><button class="btn">حفظ</button></div></form>`);
+  <div class="f"><span>إيصالات أو صور</span><div class="thumbs" id="atl"></div>${ATT}</div>
+  <div class="sv"><button class="btn">${E ? 'حفظ التعديل' : 'حفظ'}</button></div>
+  ${E ? `<button type="button" class="btn red" style="width:100%;margin-top:14px;height:44px" id="deltx">مسح الحركة</button>` : ''}</form>`);
   const f = $('#txf'), pend = [];
   const drawFund = () => {
     const fd = new FormData(f), ty = fd.get('type'), a = ty === 'transfer' ? fd.get('from') : fd.get('acc');
@@ -420,7 +437,15 @@ function openTx(p = {}) {
   };
   drawFund();
   let busy = 0;
-  const drawAtt = () => { $('#atl').innerHTML = pend.map((x, i) => thumb(x, i, true)).join('') + (busy ? '<span class="th"><i>…</i></span>' : ''); $('#atl').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { pend.splice(+b.dataset.rm, 1); drawAtt(); }); };
+  const kept = ot ? (ot.files || []).map(id => ({ id })) : [];
+  const drawAtt = () => {
+    $('#atl').innerHTML = kept.map((x, i) => thumb(x, 'k' + i, true)).join('') + pend.map((x, i) => thumb(x, 'p' + i, true)).join('') + (busy ? '<span class="th"><i>…</i></span>' : '');
+    $('#atl').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { const k = b.dataset.rm; (k[0] === 'k' ? kept : pend).splice(+k.slice(1), 1); drawAtt(); });
+  };
+  if (kept.length) {
+    busy += kept.length; drawAtt();
+    for (const k of kept) B.get(P(E.acc, 'files', k.id)).then(d => { if (d) Object.assign(k, d, { url: blobURL(d.data) }); }).catch(() => {}).finally(() => { busy--; if ($('#txf') === f) drawAtt(); });
+  }
   const ain = f.querySelector('.att input');
   ain.addEventListener('change', () => { busy += ain.files.length; drawAtt(); }, true);
   attacher(ain, x => { busy = Math.max(0, busy - 1); pend.push(x); drawAtt(); });
@@ -429,39 +454,58 @@ function openTx(p = {}) {
     if (e.target.name === 'acc') { const a = e.target.value; $('#cl').innerHTML = radios('cat', cats(a).map(c => [c, c]), ''); $('#srl').innerHTML = radios('src', srcs(a).map(s => [s, s]), ''); }
     if (['type', 'acc', 'from'].includes(e.target.name)) drawFund();
   });
+  const dx = $('#deltx');
+  if (dx) {
+    if (!S.admin && ot.type === 'tin') dx.remove();
+    else dx.onclick = () => { if (dx.dataset.sure !== '1') { dx.dataset.sure = '1'; dx.textContent = 'متأكد؟ دوس تاني للمسح'; return; } close(); delTx(E.acc, E.id); };
+  }
   if (!p.amount) setTimeout(() => f.amount.focus(), 60);
   f.addEventListener('submit', e => {
     e.preventDefault();
     const fd = new FormData(f), type = fd.get('type'), amount = num(fd.get('amount')), acc = fd.get('acc');
     if (!(amount > 0)) return toast('اكتب مبلغ صحيح');
     if (!acc) return toast('اختار الحساب');
-    if (busy) return toast('استنى الصورة تجهز');
-    const fids = pend.map(() => B.newId());
-    const putFiles = async (accs, txId) => { for (const a of accs) for (let i = 0; i < pend.length; i++) await B.set(P(a, 'files', fids[i]), { ...pend[i], tx: txId, ts: Date.now() }); };
-    const base = { amount, note: fd.get('note') || '', date: fd.get('date') || today(), ts: Date.now() };
-    if (fids.length) base.files = fids;
+    if (busy) return toast('استنى الصور تجهز');
+    const id = E ? E.id : B.newId();
+    const fids = pend.map(() => B.newId()), keptIds = kept.map(k => k.id), allF = [...keptIds, ...fids];
+    const base = { amount, note: fd.get('note') || '', date: fd.get('date') || today(), ts: ot ? ot.ts || Date.now() : Date.now() };
+    if (allF.length) base.files = allF;
+    if (ot && ot.auto) base.auto = ot.auto;
     const fund = fd.get('fund') || '';
     const nc = String(fd.get('newcat') || '').trim(), ns = String(fd.get('newsrc') || '').trim();
+    let docs, msg;
     if (type === 'transfer') {
       const fr = fd.get('from');
       if (!fr || fr === acc) return toast('اختار حسابين مختلفين للتحويل');
-      const id = B.newId();
- save(async () => { await putFiles([fr, acc], id); await B.batch([
-        { op: 'set', path: P(fr, 'tx', id), data: { ...base, type: 'tout', to: acc, toName: aname(acc), ...(fund ? { fund } : {}) } },
-        { op: 'set', path: P(acc, 'tx', id), data: { ...base, type: 'tin', from: fr, fromName: aname(fr) } }
-      ]); }, 'اتحوّل ' + fm(amount) + ' ج من ' + aname(fr) + ' لـ' + aname(acc));
+      docs = [[fr, { ...base, type: 'tout', to: acc, toName: aname(acc), ...(fund ? { fund } : {}) }], [acc, { ...base, type: 'tin', from: fr, fromName: aname(fr) }]];
+      msg = 'اتحوّل ' + fm(amount) + ' ج من ' + aname(fr) + ' لـ' + aname(acc);
     } else {
       const t = { ...base, type };
       if (type === 'expense') t.cat = nc || fd.get('cat') || '';
       if ((type === 'expense' || type === 'saving') && fund) t.fund = fund;
       if (type === 'income') { const s = ns || fd.get('src'); if (s) t.src = s; }
-      const tid = B.newId(), ops = [{ op: 'set', path: P(acc, 'tx', tid), data: t }];
+      docs = [[acc, t]];
+      msg = TL[type] + ' ' + fm(amount) + ' ج · ' + aname(acc);
+    }
+    const targets = docs.map(d => d[0]);
+    const ops = docs.map(([a, d]) => ({ op: 'set', path: P(a, 'tx', id), data: d }));
+    for (const oa of oldAccs) if (!targets.includes(oa)) ops.push({ op: 'del', path: P(oa, 'tx', id) });
+    if (type !== 'transfer') {
       const a = S.accounts[acc], upd = { ...a };
       if (type === 'expense' && nc && !cats(acc).includes(nc)) upd.cats = [...cats(acc), nc];
       if (type === 'income' && ns && !srcs(acc).includes(ns)) upd.srcs = [...srcs(acc), ns];
       if (upd.cats !== a.cats || upd.srcs !== a.srcs) ops.push({ op: 'set', path: 'accounts/' + acc, data: upd });
-      save(async () => { await putFiles([acc], tid); await B.batch(ops); }, TL[type] + ' ' + fm(amount) + ' ج · ' + aname(acc));
     }
+    const fileDels = [];
+    for (const oa of oldAccs) for (const fid of ot.files || []) if (!targets.includes(oa) || !keptIds.includes(fid)) fileDels.push({ op: 'del', path: P(oa, 'files', fid) });
+    save(async () => {
+      for (const a of targets) {
+        for (let i = 0; i < pend.length; i++) await B.set(P(a, 'files', fids[i]), { ...pend[i], tx: id, ts: Date.now() });
+        if (!oldAccs.includes(a)) for (const k of kept) if (k.data) await B.set(P(a, 'files', k.id), { name: k.name, mime: k.mime, data: k.data, tx: id, ts: k.ts || Date.now() });
+      }
+      await B.batch(ops);
+      if (fileDels.length) await B.batch(fileDels);
+    }, E ? 'اتعدلت الحركة' : msg);
     close();
   });
 }
@@ -633,7 +677,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.t) openTx({ type: b.dataset.t, acc: S.sel });
   else if (b.dataset.cat) openTx({ type: 'expense', acc: S.sel, cat: b.dataset.cat });
   else if (b.dataset.del) delTx(S.sel, b.dataset.del);
-  else if (b.dataset.tx) openDetail(S.sel, b.dataset.tx);
+  else if (b.dataset.tx) editTx(S.sel, b.dataset.tx);
   else if (b.dataset.edit) openRule(b.dataset.edit);
   else if (b.dataset.run) {
     const r = S.rules[S.sel][b.dataset.run], a = ruleAmt(S.sel, r, today().slice(0, 7));
