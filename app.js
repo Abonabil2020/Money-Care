@@ -38,6 +38,7 @@ async function firebaseBackend() {
       return F.onSnapshot(admin ? c : F.query(c, F.where('members', 'array-contains', email)), s => cb(map(s)), err);
     },
     watchSub: (acc, sub, cb, err) => F.onSnapshot(F.collection(db, 'accounts', acc, sub), s => cb(map(s)), err),
+    get: async p => { const d = await F.getDoc(F.doc(db, p)); return d.exists() ? d.data() : null; },
     set: (p, d) => F.setDoc(F.doc(db, p), d),
     del: p => F.deleteDoc(F.doc(db, p)),
     batch: async ops => { const b = F.writeBatch(db); for (const o of ops) o.op === 'del' ? b.delete(F.doc(db, o.path)) : b.set(F.doc(db, o.path), o.data); await b.commit(); },
@@ -68,6 +69,7 @@ function demoBackend() {
       for (const p in D) if (p.startsWith(pre) && !p.slice(pre.length).includes('/')) o[p.slice(pre.length)] = D[p];
       cb(o);
     }),
+    get: async p => D[p] ? copy(D[p]) : null,
     set: async (p, d) => { D[p] = copy(d); save(); },
     del: async p => { delete D[p]; save(); },
     batch: async ops => { for (const o of ops) { if (o.op === 'del') delete D[o.path]; else D[o.path] = copy(o.data); } save(); },
@@ -263,9 +265,9 @@ function render() {
   for (const [id, t] of txs) {
     if (t.date !== ld) { if (ld) h += '</ul>'; ld = t.date; const d = new Date(t.date + 'T12:00'); h += `<p class="day">${DAYS[(d.getDay() + 1) % 7]} ${d.getDate()} ${MON[d.getMonth()]}</p><ul class="tx">`; }
     const pl = plus(t), sv = t.type === 'saving' || t.type === 'withdraw';
-    const title = t.type === 'expense' ? (t.cat || 'مصروف') : t.type === 'tin' ? 'تحويل من ' + (t.fromName || '') : t.type === 'tout' ? 'تحويل لـ' + (t.toName || '') : t.type === 'income' ? 'دخل' + (t.src ? ' · من ' + t.src : '') : TL[t.type];
+    const nf = (t.files || []).length;
     const canDel = S.admin || t.type !== 'tin';
-    h += `<li><span class="d ${sv ? 'sv' : pl ? 'in' : ''}"></span><div class="m"><b>${esc(title)}</b>${noteHtml(t.note)}</div><span class="a ${pl ? 'in' : 'out'}">${pl ? '+' : '−'}${esc(fm(t.amount))}</span>${canDel ? `<button class="x" data-del="${esc(id)}" aria-label="مسح">×</button>` : ''}</li>`;
+    h += `<li><span class="d ${sv ? 'sv' : pl ? 'in' : ''}"></span><button type="button" class="m" data-tx="${esc(id)}"><b>${esc(txTitle(t))}${nf ? ` <span class="clip">📎${nf > 1 ? nf : ''}</span>` : ''}</b>${noteHtml(t.note)}</button><span class="a ${pl ? 'in' : 'out'}">${pl ? '+' : '−'}${esc(fm(t.amount))}</span>${canDel ? `<button class="x" data-del="${esc(id)}" aria-label="مسح">×</button>` : ''}</li>`;
   }
   $('#tl').innerHTML = txs.length ? h + '</ul>' : '<div class="empty">مفيش حركات الشهر ده.</div>';
   renderAnalytics(sel);
@@ -286,6 +288,78 @@ const radios = (name, items, val) => `<div class="chips">${items.map(([v, l]) =>
 const accItems = () => accList().map(([id, a]) => [id, a.name]);
 const num = v => parseFloat(String(v || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[,٬]/g, '').replace('٫', '.'));
 
+const txTitle = t => t.type === 'expense' ? (t.cat || 'مصروف') : t.type === 'tin' ? 'تحويل من ' + (t.fromName || '') : t.type === 'tout' ? 'تحويل لـ' + (t.toName || '') : t.type === 'income' ? 'دخل' + (t.src ? ' · من ' + t.src : '') : TL[t.type];
+
+/* ---------- receipts: compressed and kept in accounts/{acc}/files/{id} (Firestore, no Storage plan needed) ---------- */
+const MAXF = 950000;
+const readURL = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
+async function packFile(f) {
+  if (!(f.type || '').startsWith('image/')) {
+    const data = await readURL(f);
+    if (data.length > MAXF) throw new Error('big');
+    return { name: f.name, mime: f.type || 'application/octet-stream', data };
+  }
+  const url = URL.createObjectURL(f);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    let side = 1600, q = 0.75;
+    for (let k = 0; k < 6; k++) {
+      const sc = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * sc); c.height = Math.round(img.naturalHeight * sc);
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+      const data = c.toDataURL('image/jpeg', q);
+      if (data.length <= MAXF) return { name: (f.name || 'صورة').replace(/\.\w+$/, '') + '.jpg', mime: 'image/jpeg', data };
+      side *= 0.75; q = Math.max(0.5, q - 0.08);
+    }
+    throw new Error('big');
+  } finally { URL.revokeObjectURL(url); }
+}
+const blobURL = d => { const [h, b] = d.split(','), bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return URL.createObjectURL(new Blob([u], { type: h.slice(5).split(';')[0] })); };
+const thumb = (f, i, x) => `<span class="th">${f.data ? `<a href="${f.url || ''}" target="_blank" rel="noopener">${f.mime.startsWith('image/') ? `<img src="${f.data}" alt="">` : `<i>📄</i><small>${esc(f.name)}</small>`}</a>` : '<i>…</i>'}${x ? `<button type="button" data-rm="${i}" aria-label="شيل">×</button>` : ''}</span>`;
+// file input → packed files; calls back after each one is ready
+function attacher(inp, onAdd) {
+  inp.onchange = async () => {
+    const fs = [...inp.files]; inp.value = '';
+    for (const f of fs) {
+      try { onAdd(await packFile(f)); }
+      catch (e) { toast(e.message === 'big' ? 'الملف ' + f.name + ' كبير (أقصى حاجة حوالي 700 كيلو للـ PDF)' : 'ما قدرتش أقرا ' + f.name); }
+    }
+  };
+}
+const ATT = `<label class="att">📎 إرفاق صورة أو PDF<input type="file" multiple accept="image/*,application/pdf" hidden></label>`;
+// the same id lives in both accounts for a transfer
+const sides = (acc, id) => { const t = S.tx[acc] && S.tx[acc][id], o = t && (t.type === 'tout' ? t.to : t.type === 'tin' ? t.from : null); return o && S.tx[o] && S.tx[o][id] ? [acc, o] : [acc]; };
+
+async function openDetail(acc, id) {
+  const t = S.tx[acc] && S.tx[acc][id]; if (!t) return;
+  const fids = t.files || [], pl = plus(t);
+  const canEdit = S.admin || ['expense', 'income', 'saving', 'withdraw'].includes(t.type);
+  const d = new Date(t.date + 'T12:00');
+  open(`<h3>${esc(txTitle(t))}<button type="button" data-close aria-label="قفل">×</button></h3>
+  <p class="dinfo"><b class="a ${pl ? 'in' : 'out'}">${pl ? '+' : '−'}${esc(fm(t.amount))}</b> ج · ${DAYS[(d.getDay() + 1) % 7]} ${d.getDate()} ${MON[d.getMonth()]} · ${esc(aname(acc))}</p>
+  ${noteHtml(t.note)}
+  <div class="f" style="margin-top:14px"><span>الإيصالات</span><div class="thumbs" id="fv">${fids.length ? fids.map(() => thumb({}, 0)).join('') : '<small style="color:var(--mut)">مفيش إيصالات لسه</small>'}</div>
+  ${canEdit ? `<div style="margin-top:10px">${ATT}</div>` : ''}</div>`);
+  const files = await Promise.all(fids.map(f => B.get(P(acc, 'files', f)).catch(() => null)));
+  const fv = $('#fv'); if (!fv) return;
+  const shown = files.map((f, i) => f && { ...f, id: fids[i], url: blobURL(f.data) });
+  if (fids.length) fv.innerHTML = shown.map((f, i) => f ? thumb(f, i, canEdit) : '<span class="th"><i>⚠️</i></span>').join('');
+  fv.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'متأكد؟'; b.classList.add('sure'); return; }
+    const fid = shown[+b.dataset.rm].id, ops = [];
+    for (const a of sides(acc, id)) { const x = S.tx[a][id]; ops.push({ op: 'set', path: P(a, 'tx', id), data: { ...x, files: (x.files || []).filter(f => f !== fid) } }, { op: 'del', path: P(a, 'files', fid) }); }
+    save(() => B.batch(ops), 'اتشال الإيصال').then(() => setTimeout(() => openDetail(acc, id), 60));
+  });
+  const inp = sh.querySelector('.att input');
+  if (inp) attacher(inp, f => {
+    const fid = B.newId(), sd = sides(acc, id);
+    save(async () => {
+      for (const a of sd) await B.set(P(a, 'files', fid), { ...f, tx: id, ts: Date.now() });
+      await B.batch(sd.map(a => { const x = S.tx[a][id]; return { op: 'set', path: P(a, 'tx', id), data: { ...x, files: [...(x.files || []), fid] } }; }));
+    }, 'اتحفظ الإيصال').then(() => setTimeout(() => openDetail(acc, id), 60));
+  });
+}
+
 function openTx(p = {}) {
   let t = p.type || 'expense';
   if (t === 'transfer' && !S.admin) t = 'expense';
@@ -302,8 +376,14 @@ function openTx(p = {}) {
   <div class="f g-src"><span>جاي منين</span><div id="srl">${radios('src', srcs(to).map(s => [s, s]), p.src || '')}</div><input name="newsrc" placeholder="أو اكتب مصدر جديد يتحفظ للحساب ده" style="margin-top:8px"></div>
   <div class="f"><label for="nn">ملاحظات (كل سطر نقطة)</label><textarea id="nn" name="note" rows="3" placeholder="اكتب ملاحظة، وEnter لسطر جديد">${esc(p.note || '')}</textarea></div>
   <div class="f"><label for="dd">التاريخ</label><input id="dd" type="date" name="date" value="${esc(p.date || today())}"></div>
+  <div class="f"><span>إيصال أو صورة (لو حابب)</span><div class="thumbs" id="atl"></div>${ATT}</div>
   <div class="sv"><button class="btn">حفظ</button></div></form>`);
-  const f = $('#txf');
+  const f = $('#txf'), pend = [];
+  let busy = 0;
+  const drawAtt = () => { $('#atl').innerHTML = pend.map((x, i) => thumb(x, i, true)).join('') + (busy ? '<span class="th"><i>…</i></span>' : ''); $('#atl').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { pend.splice(+b.dataset.rm, 1); drawAtt(); }); };
+  const ain = f.querySelector('.att input');
+  ain.addEventListener('change', () => { busy += ain.files.length; drawAtt(); }, true);
+  attacher(ain, x => { busy = Math.max(0, busy - 1); pend.push(x); drawAtt(); });
   f.addEventListener('change', e => {
     if (e.target.name === 'type') { f.dataset.t = e.target.value; $('#accl').textContent = e.target.value === 'transfer' ? 'إلى حساب' : 'الحساب'; }
     if (e.target.name === 'acc') { const a = e.target.value; $('#cl').innerHTML = radios('cat', cats(a).map(c => [c, c]), ''); $('#srl').innerHTML = radios('src', srcs(a).map(s => [s, s]), ''); }
@@ -314,26 +394,30 @@ function openTx(p = {}) {
     const fd = new FormData(f), type = fd.get('type'), amount = num(fd.get('amount')), acc = fd.get('acc');
     if (!(amount > 0)) return toast('اكتب مبلغ صحيح');
     if (!acc) return toast('اختار الحساب');
+    if (busy) return toast('استنى الصورة تجهز');
+    const fids = pend.map(() => B.newId());
+    const putFiles = async (accs, txId) => { for (const a of accs) for (let i = 0; i < pend.length; i++) await B.set(P(a, 'files', fids[i]), { ...pend[i], tx: txId, ts: Date.now() }); };
     const base = { amount, note: fd.get('note') || '', date: fd.get('date') || today(), ts: Date.now() };
+    if (fids.length) base.files = fids;
     const nc = String(fd.get('newcat') || '').trim(), ns = String(fd.get('newsrc') || '').trim();
     if (type === 'transfer') {
       const fr = fd.get('from');
       if (!fr || fr === acc) return toast('اختار حسابين مختلفين للتحويل');
       const id = B.newId();
-      save(() => B.batch([
+ save(async () => { await putFiles([fr, acc], id); await B.batch([
         { op: 'set', path: P(fr, 'tx', id), data: { ...base, type: 'tout', to: acc, toName: aname(acc) } },
         { op: 'set', path: P(acc, 'tx', id), data: { ...base, type: 'tin', from: fr, fromName: aname(fr) } }
-      ]), 'اتحوّل ' + fm(amount) + ' ج من ' + aname(fr) + ' لـ' + aname(acc));
+      ]); }, 'اتحوّل ' + fm(amount) + ' ج من ' + aname(fr) + ' لـ' + aname(acc));
     } else {
       const t = { ...base, type };
       if (type === 'expense') t.cat = nc || fd.get('cat') || '';
       if (type === 'income') { const s = ns || fd.get('src'); if (s) t.src = s; }
-      const ops = [{ op: 'set', path: P(acc, 'tx', B.newId()), data: t }];
+      const tid = B.newId(), ops = [{ op: 'set', path: P(acc, 'tx', tid), data: t }];
       const a = S.accounts[acc], upd = { ...a };
       if (type === 'expense' && nc && !cats(acc).includes(nc)) upd.cats = [...cats(acc), nc];
       if (type === 'income' && ns && !srcs(acc).includes(ns)) upd.srcs = [...srcs(acc), ns];
       if (upd.cats !== a.cats || upd.srcs !== a.srcs) ops.push({ op: 'set', path: 'accounts/' + acc, data: upd });
-      save(() => B.batch(ops), TL[type] + ' ' + fm(amount) + ' ج · ' + aname(acc));
+      save(async () => { await putFiles([acc], tid); await B.batch(ops); }, TL[type] + ' ' + fm(amount) + ' ج · ' + aname(acc));
     }
     close();
   });
@@ -446,7 +530,7 @@ function openAccount(id, solo) {
     const nTx = Object.keys(S.tx[id] || {}).length, kids = accList().filter(([, x]) => x.parent === id);
     if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = 'متأكد؟ دوس تاني للمسح' + (nTx ? ` (هيتمسح معاه ${nTx} حركة)` : ''); return; }
     const ops = [{ op: 'del', path: 'accounts/' + id }];
-    for (const t of Object.keys(S.tx[id] || {})) ops.push({ op: 'del', path: P(id, 'tx', t) });
+    for (const [t, x] of Object.entries(S.tx[id] || {})) { ops.push({ op: 'del', path: P(id, 'tx', t) }); for (const f of x.files || []) ops.push({ op: 'del', path: P(id, 'files', f) }); }
     for (const r of Object.keys(S.rules[id] || {})) ops.push({ op: 'del', path: P(id, 'rules', r) });
     for (const [k, x] of kids) { const c = { ...x }; delete c.parent; ops.push({ op: 'set', path: 'accounts/' + k, data: c }); }
     save(() => B.batch(ops.slice(0, 450)), 'اتمسح حساب ' + a.name).then(openSettings);
@@ -506,6 +590,7 @@ document.addEventListener('click', e => {
   else if (b.dataset.t) openTx({ type: b.dataset.t, acc: S.sel });
   else if (b.dataset.cat) openTx({ type: 'expense', acc: S.sel, cat: b.dataset.cat });
   else if (b.dataset.del) delTx(S.sel, b.dataset.del);
+  else if (b.dataset.tx) openDetail(S.sel, b.dataset.tx);
   else if (b.dataset.edit) openRule(b.dataset.edit);
   else if (b.dataset.run) {
     const r = S.rules[S.sel][b.dataset.run], a = ruleAmt(S.sel, r, today().slice(0, 7));
@@ -520,8 +605,11 @@ function delTx(acc, id) {
   const ops = [{ op: 'del', path: P(acc, 'tx', id) }], undo = [{ op: 'set', path: P(acc, 'tx', id), data: t }];
   const other = t.type === 'tout' ? t.to : t.type === 'tin' ? t.from : null;
   if (other && S.tx[other] && S.tx[other][id]) { ops.push({ op: 'del', path: P(other, 'tx', id) }); undo.push({ op: 'set', path: P(other, 'tx', id), data: S.tx[other][id] }); }
+  const fdel = [];
+  for (const o of undo) { const [, a] = o.path.split('/'); for (const f of o.data.files || []) fdel.push({ op: 'del', path: P(a, 'files', f) }); }
   save(() => B.batch(ops));
-  toast('اتمسحت الحركة', () => save(() => B.batch(undo)));
+  const ft = fdel.length ? setTimeout(() => B.batch(fdel).catch(() => {}), 6000) : 0;
+  toast('اتمسحت الحركة', () => { clearTimeout(ft); save(() => B.batch(undo)); });
 }
 
 $('#ar').onclick = () => openRule();
@@ -540,7 +628,7 @@ function resetAll() {
   const ops = [];
   for (const id in S.accounts) {
     ops.push({ op: 'del', path: 'accounts/' + id });
-    for (const t of Object.keys(S.tx[id] || {})) ops.push({ op: 'del', path: P(id, 'tx', t) });
+    for (const [t, x] of Object.entries(S.tx[id] || {})) { ops.push({ op: 'del', path: P(id, 'tx', t) }); for (const f of x.files || []) ops.push({ op: 'del', path: P(id, 'files', f) }); }
     for (const r of Object.keys(S.rules[id] || {})) ops.push({ op: 'del', path: P(id, 'rules', r) });
   }
   const chunks = [];

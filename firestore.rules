@@ -34,6 +34,12 @@ service cloud.firestore {
       match /rules/{id} {
         allow read, write: if isAdmin() || isMember(acc);
       }
+
+      // الإيصالات والصور المرفقة بالحركات
+      match /files/{id} {
+        allow read, delete: if isAdmin() || isMember(acc);
+        allow create, update: if (isAdmin() || isMember(acc)) && request.resource.data.data is string;
+      }
     }
   }
 }
