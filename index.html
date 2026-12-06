@@ -115,7 +115,13 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
 .chip input:focus-visible+span{outline:2px solid var(--in)}
 .chip button{width:28px;height:28px;color:var(--mut)}
 form[data-t=income] .g-cat,form[data-t=transfer] .g-cat,form[data-t=saving] .g-cat,form[data-t=withdraw] .g-cat,
-form:not([data-t=income]) .g-src,form:not([data-t=transfer]) .g-from{display:none}
+form:not([data-t=income]) .g-src,form:not([data-t=transfer]) .g-from,form[data-t=income] .g-fund,form[data-t=withdraw] .g-fund{display:none}
+.inc{display:block;width:100%;text-align:start;padding:12px;border:1px solid var(--line);border-radius:14px;margin-bottom:8px;background:var(--card)}
+.inc .l{display:flex;align-items:baseline;gap:8px}.inc .l small{color:var(--mut);font-size:13px}.inc .l .v{margin-inline-start:auto;color:var(--in)}
+.inc .t{display:block;height:8px;border-radius:99px;background:var(--line);margin:8px 0 6px;overflow:hidden}.inc .t i{display:block;height:100%;background:var(--pink);border-radius:99px}
+.inc>small{color:var(--mut);font-size:13px}.inc>small b{color:var(--ink)}.inc>small b.neg{color:var(--out)}
+.loose{font-size:13px;color:var(--mut);margin:4px 2px 0}
+.tx .fu{display:block;color:var(--mut);font-size:12.5px}
 .row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .sv{display:flex;gap:10px;margin-top:6px}.sv .btn{flex:1}
 .toast{position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:var(--sea);color:#fff;padding:10px 16px;border-radius:12px;z-index:20;display:none;gap:12px;align-items:center;max-width:92vw;font-size:15px}
@@ -201,7 +207,7 @@ details.danger summary{cursor:pointer;font-weight:600;color:var(--out);min-heigh
   </section>
 
   <section class="band cols">
-    <div><h2>الصرف حسب البند</h2><div id="bc"></div></div>
+    <div><h2>دخل الشهر</h2><div id="inc"></div><h2>الصرف حسب البند</h2><div id="bc"></div></div>
     <div><h2>حركات الشهر <button id="ex">نسخ كشف</button></h2><div id="tl"></div></div>
   </section>
 

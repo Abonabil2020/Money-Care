@@ -262,14 +262,21 @@ function render() {
   $('#bc').innerHTML = byc.length ? byc.map(([k, v]) => `<div class="bar"><div class="l"><span>${esc(k)}</span><b>${fm(v)} ج</b></div><div class="t"><i style="width:${Math.max(3, v / mx * 100)}%"></i></div></div>`).join('') : '<div class="empty">مفيش صرف على الحساب ده الشهر ده.</div>';
   const txs = Object.entries(S.tx[sel] || {}).filter(([, t]) => (t.date || '').slice(0, 7) === S.month).sort((a, b) => (b[1].date || '').localeCompare(a[1].date || '') || (b[1].ts || 0) - (a[1].ts || 0));
   let h = '', ld = '';
+  const fu = funds(sel);
   for (const [id, t] of txs) {
     if (t.date !== ld) { if (ld) h += '</ul>'; ld = t.date; const d = new Date(t.date + 'T12:00'); h += `<p class="day">${DAYS[(d.getDay() + 1) % 7]} ${d.getDate()} ${MON[d.getMonth()]}</p><ul class="tx">`; }
     const pl = plus(t), sv = t.type === 'saving' || t.type === 'withdraw';
     const nf = (t.files || []).length;
     const canDel = S.admin || t.type !== 'tin';
-    h += `<li><span class="d ${sv ? 'sv' : pl ? 'in' : ''}"></span><button type="button" class="m" data-tx="${esc(id)}"><b>${esc(txTitle(t))}${nf ? ` <span class="clip">📎${nf > 1 ? nf : ''}</span>` : ''}</b>${noteHtml(t.note)}</button><span class="a ${pl ? 'in' : 'out'}">${pl ? '+' : '−'}${esc(fm(t.amount))}</span>${canDel ? `<button class="x" data-del="${esc(id)}" aria-label="مسح">×</button>` : ''}</li>`;
+    h += `<li><span class="d ${sv ? 'sv' : pl ? 'in' : ''}"></span><button type="button" class="m" data-tx="${esc(id)}"><b>${esc(txTitle(t))}${nf ? ` <span class="clip">📎${nf > 1 ? nf : ''}</span>` : ''}</b>${isIn(t) && fu[id] && fu[id].used ? `<small class="fu">اتصرف منه ${fm(fu[id].used)} · فاضل ${fm(t.amount - fu[id].used)}</small>` : t.fund ? `<small class="fu">من: ${esc(fundOf(sel, t) || 'دخل اتمسح')}</small>` : ''}${noteHtml(t.note)}</button><span class="a ${pl ? 'in' : 'out'}">${pl ? '+' : '−'}${esc(fm(t.amount))}</span>${canDel ? `<button class="x" data-del="${esc(id)}" aria-label="مسح">×</button>` : ''}</li>`;
   }
   $('#tl').innerHTML = txs.length ? h + '</ul>' : '<div class="empty">مفيش حركات الشهر ده.</div>';
+  const incs = txs.filter(([, t]) => isIn(t)).reverse();
+  const loose = txs.filter(([, t]) => OUTS.includes(t.type) && !(t.fund && fu[t.fund])).reduce((s, [, t]) => s + (+t.amount || 0), 0);
+  $('#inc').innerHTML = incs.length ? incs.map(([id, t]) => {
+    const u = fu[id].used, left = t.amount - u;
+    return `<button type="button" class="inc" data-tx="${esc(id)}"><span class="l"><b>${esc(incName(t))}</b><small>${esc(dlabel(t.date))}</small><b class="v">${fm(t.amount)}</b></span><span class="t"><i style="width:${Math.min(100, u / t.amount * 100)}%"></i></span><small>اتصرف منه ${fm(u)} · <b class="${left < 0 ? 'neg' : ''}">فاضل ${fm(left)}</b></small></button>`;
+  }).join('') + (loose ? `<p class="loose">صرف مش متحدد من أنهي دخل: ${fm(loose)} ج</p>` : '') : '<div class="empty">مفيش دخل الشهر ده.</div>';
   renderAnalytics(sel);
   const rules = Object.entries(S.rules[sel] || {});
   $('#rl').innerHTML = rules.length ? rules.map(([id, r]) => {
@@ -287,6 +294,24 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 const radios = (name, items, val) => `<div class="chips">${items.map(([v, l]) => `<label class="chip"><input type="radio" name="${name}" value="${esc(v)}" ${v === val ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>`;
 const accItems = () => accList().map(([id, a]) => [id, a.name]);
 const num = v => parseFloat(String(v || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[,٬]/g, '').replace('٫', '.'));
+
+/* ---------- which income an outflow comes out of (tx.fund = id of an income/tin in the same account) ---------- */
+const isIn = t => t.type === 'income' || t.type === 'tin';
+const OUTS = ['expense', 'saving', 'tout'];
+const dlabel = ds => { const d = new Date((ds || today()) + 'T12:00'); return d.getDate() + ' ' + MON[d.getMonth()]; };
+const incName = t => t.type === 'tin' ? 'من ' + (t.fromName || '') : (t.src || 'دخل');
+function funds(acc) {
+  const tx = S.tx[acc] || {}, o = {};
+  for (const [id, t] of Object.entries(tx)) if (isIn(t)) o[id] = { t, used: 0 };
+  for (const t of Object.values(tx)) if (t.fund && o[t.fund] && OUTS.includes(t.type)) o[t.fund].used += +t.amount || 0;
+  return o;
+}
+const fundOf = (acc, t) => { const f = t.fund && S.tx[acc] && S.tx[acc][t.fund]; return f ? incName(f) + ' · ' + dlabel(f.date) : ''; };
+const fundItems = (acc, cur, extra = 0) => Object.entries(funds(acc))
+  .filter(([id, f]) => id === cur || (f.t.amount - f.used > 0 && (f.t.date || '').slice(0, 7) >= addM(today().slice(0, 7), -1)))
+  .sort((a, b) => (b[1].t.date || '').localeCompare(a[1].t.date || '') || (b[1].t.ts || 0) - (a[1].t.ts || 0)).slice(0, 8)
+  .map(([id, f]) => [id, `${incName(f.t)} · ${dlabel(f.t.date)} (فاضل ${fm(f.t.amount - f.used + (id === cur ? extra : 0))})`]);
+const fundRadios = (acc, cur, extra) => radios('fund', [['', 'مش محدد'], ...fundItems(acc, cur, extra)], cur || '');
 
 const txTitle = t => t.type === 'expense' ? (t.cat || 'مصروف') : t.type === 'tin' ? 'تحويل من ' + (t.fromName || '') : t.type === 'tout' ? 'تحويل لـ' + (t.toName || '') : t.type === 'income' ? 'دخل' + (t.src ? ' · من ' + t.src : '') : TL[t.type];
 
@@ -338,8 +363,16 @@ async function openDetail(acc, id) {
   open(`<h3>${esc(txTitle(t))}<button type="button" data-close aria-label="قفل">×</button></h3>
   <p class="dinfo"><b class="a ${pl ? 'in' : 'out'}">${pl ? '+' : '−'}${esc(fm(t.amount))}</b> ج · ${DAYS[(d.getDay() + 1) % 7]} ${d.getDate()} ${MON[d.getMonth()]} · ${esc(aname(acc))}</p>
   ${noteHtml(t.note)}
+  ${isIn(t) ? (() => { const used = Object.entries(S.tx[acc] || {}).filter(([, x]) => x.fund === id && OUTS.includes(x.type)).sort((a, b) => (a[1].date || '').localeCompare(b[1].date || '')), u = used.reduce((s, [, x]) => s + (+x.amount || 0), 0);
+    return `<div class="f" style="margin-top:14px"><span>اتصرف منه ${fm(u)} · فاضل ${fm(t.amount - u)}</span>${used.length ? `<ul class="tx">${used.map(([, x]) => `<li><div class="m"><b>${esc(txTitle(x))}</b><small>${esc(dlabel(x.date))}</small></div><span class="a out">−${esc(fm(x.amount))}</span></li>`).join('')}</ul>` : '<small style="color:var(--mut)">لسه مفيش مصروفات متربطة بالدخل ده</small>'}</div>`; })()
+  : OUTS.includes(t.type) ? `<div class="f" style="margin-top:14px"><span>خارج من أنهي دخل؟</span>${canEdit ? `<div id="dfund">${fundRadios(acc, t.fund || '')}</div>` : `<b>${esc(fundOf(acc, t) || 'مش محدد')}</b>`}</div>` : ''}
   <div class="f" style="margin-top:14px"><span>الإيصالات</span><div class="thumbs" id="fv">${fids.length ? fids.map(() => thumb({}, 0)).join('') : '<small style="color:var(--mut)">مفيش إيصالات لسه</small>'}</div>
   ${canEdit ? `<div style="margin-top:10px">${ATT}</div>` : ''}</div>`);
+  const df = $('#dfund');
+  if (df) df.addEventListener('change', e => {
+    const v = e.target.value, x = { ...S.tx[acc][id] }; if (v) x.fund = v; else delete x.fund;
+    save(() => B.set(P(acc, 'tx', id), x), v ? 'اتربط بـ' + fundOf(acc, x) : 'اتشال الربط');
+  });
   const files = await Promise.all(fids.map(f => B.get(P(acc, 'files', f)).catch(() => null)));
   const fv = $('#fv'); if (!fv) return;
   const shown = files.map((f, i) => f && { ...f, id: fids[i], url: blobURL(f.data) });
@@ -372,6 +405,7 @@ function openTx(p = {}) {
   <div class="f"><input class="amt" name="amount" inputmode="decimal" placeholder="المبلغ" value="${p.amount ? esc(p.amount) : ''}" aria-label="المبلغ"></div>
   <div class="f g-from"><span>من حساب</span>${radios('from', accItems(), from)}</div>
   <div class="f" ${many ? '' : 'hidden'}><span id="accl">${t === 'transfer' ? 'إلى حساب' : 'الحساب'}</span>${radios('acc', accItems(), to)}</div>
+  <div class="f g-fund"><span>خارج من أنهي دخل؟</span><div id="fl"></div></div>
   <div class="f g-cat"><span>البند</span><div id="cl">${radios('cat', cats(to).map(c => [c, c]), p.cat || '')}</div><input name="newcat" placeholder="أو اكتب بند جديد يتحفظ للحساب ده" style="margin-top:8px"></div>
   <div class="f g-src"><span>جاي منين</span><div id="srl">${radios('src', srcs(to).map(s => [s, s]), p.src || '')}</div><input name="newsrc" placeholder="أو اكتب مصدر جديد يتحفظ للحساب ده" style="margin-top:8px"></div>
   <div class="f"><label for="nn">ملاحظات (كل سطر نقطة)</label><textarea id="nn" name="note" rows="3" placeholder="اكتب ملاحظة، وEnter لسطر جديد">${esc(p.note || '')}</textarea></div>
@@ -379,6 +413,12 @@ function openTx(p = {}) {
   <div class="f"><span>إيصال أو صورة (لو حابب)</span><div class="thumbs" id="atl"></div>${ATT}</div>
   <div class="sv"><button class="btn">حفظ</button></div></form>`);
   const f = $('#txf'), pend = [];
+  const drawFund = () => {
+    const fd = new FormData(f), ty = fd.get('type'), a = ty === 'transfer' ? fd.get('from') : fd.get('acc');
+    const keep = fd.get('fund'), items = a ? fundItems(a) : [];
+    $('#fl').innerHTML = fundRadios(a, items.some(([x]) => x === keep) ? keep : (p.fund !== undefined ? p.fund : (items[0] || [''])[0]));
+  };
+  drawFund();
   let busy = 0;
   const drawAtt = () => { $('#atl').innerHTML = pend.map((x, i) => thumb(x, i, true)).join('') + (busy ? '<span class="th"><i>…</i></span>' : ''); $('#atl').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { pend.splice(+b.dataset.rm, 1); drawAtt(); }); };
   const ain = f.querySelector('.att input');
@@ -387,6 +427,7 @@ function openTx(p = {}) {
   f.addEventListener('change', e => {
     if (e.target.name === 'type') { f.dataset.t = e.target.value; $('#accl').textContent = e.target.value === 'transfer' ? 'إلى حساب' : 'الحساب'; }
     if (e.target.name === 'acc') { const a = e.target.value; $('#cl').innerHTML = radios('cat', cats(a).map(c => [c, c]), ''); $('#srl').innerHTML = radios('src', srcs(a).map(s => [s, s]), ''); }
+    if (['type', 'acc', 'from'].includes(e.target.name)) drawFund();
   });
   if (!p.amount) setTimeout(() => f.amount.focus(), 60);
   f.addEventListener('submit', e => {
@@ -399,18 +440,20 @@ function openTx(p = {}) {
     const putFiles = async (accs, txId) => { for (const a of accs) for (let i = 0; i < pend.length; i++) await B.set(P(a, 'files', fids[i]), { ...pend[i], tx: txId, ts: Date.now() }); };
     const base = { amount, note: fd.get('note') || '', date: fd.get('date') || today(), ts: Date.now() };
     if (fids.length) base.files = fids;
+    const fund = fd.get('fund') || '';
     const nc = String(fd.get('newcat') || '').trim(), ns = String(fd.get('newsrc') || '').trim();
     if (type === 'transfer') {
       const fr = fd.get('from');
       if (!fr || fr === acc) return toast('اختار حسابين مختلفين للتحويل');
       const id = B.newId();
  save(async () => { await putFiles([fr, acc], id); await B.batch([
-        { op: 'set', path: P(fr, 'tx', id), data: { ...base, type: 'tout', to: acc, toName: aname(acc) } },
+        { op: 'set', path: P(fr, 'tx', id), data: { ...base, type: 'tout', to: acc, toName: aname(acc), ...(fund ? { fund } : {}) } },
         { op: 'set', path: P(acc, 'tx', id), data: { ...base, type: 'tin', from: fr, fromName: aname(fr) } }
       ]); }, 'اتحوّل ' + fm(amount) + ' ج من ' + aname(fr) + ' لـ' + aname(acc));
     } else {
       const t = { ...base, type };
       if (type === 'expense') t.cat = nc || fd.get('cat') || '';
+      if ((type === 'expense' || type === 'saving') && fund) t.fund = fund;
       if (type === 'income') { const s = ns || fd.get('src'); if (s) t.src = s; }
       const tid = B.newId(), ops = [{ op: 'set', path: P(acc, 'tx', tid), data: t }];
       const a = S.accounts[acc], upd = { ...a };
